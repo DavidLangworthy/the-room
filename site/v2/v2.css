@@ -155,3 +155,4 @@
   .ledger-strip{break-inside:avoid}
   a{text-decoration:none}
 }
+.said.unreceived{opacity:.7;border-style:dashed}

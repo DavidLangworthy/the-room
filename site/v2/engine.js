@@ -179,6 +179,9 @@ function newConversation({ question, team, date, mode = 'converse', id }) {
 function nextId(conv, prefix) { conv.seq = (conv.seq || 0) + 1; return prefix + conv.seq; }
 
 const askStep = conv => conv.steps.find(s => s.kind === 'ask');
+/** A model received a message if it answered it or began to: some of its answer came back.
+ *  A request that failed before any answer, here or on the way, is no evidence it arrived. */
+const received = step => step.turns.some(t => t.ok || (t.text || '').trim());
 const okTurns = step => step.turns.filter(t => t.ok);
 
 /** Everything a model could be shown, in record order: each user message, then that
@@ -188,10 +191,10 @@ function itemsBefore(conv, k) {
   const out = [];
   for (const step of conv.steps.slice(0, k)) {
     if (step.kind === 'synth') continue;
-    // A message to the room, or to one model, counts as said only if at least one model
-    // received it and answered. One that no model received is not part of the conversation:
+    // A message to the room, or to one model, counts as said once a model received it:
+    // answered it, or began to. One no model received is not part of the conversation:
     // nobody is shown it later, and the synthesizer does not read it.
-    if (step.kind === 'ask' || ((step.kind === 'room' || step.kind === 'reply') && okTurns(step).length)) {
+    if (step.kind === 'ask' || ((step.kind === 'room' || step.kind === 'reply') && received(step))) {
       out.push({ id: step.id, kind: step.kind, step });
     }
     for (const t of okTurns(step)) out.push({ id: t.id, kind: 'answer', step, turn: t, seat: t.seat });
@@ -310,7 +313,7 @@ function planStep(conv, spec) {
   let seats;
   if (spec.kind === 'synth') seats = [spec.seat];
   else if (spec.kind === 'reply') seats = [spec.seat];
-  else if (spec.kind === 'review' && spec.instruction === 'exchange') {
+  else if (spec.kind === 'review' && spec.revealedOnly) {
     // A closing word answers what was put to a model by name: only models that have been in
     // the room take part. The others catch up at the next cross review.
     seats = conv.team.filter(s => mayReview(conv, s, k, idx) && revealedBefore(conv, s, k, idx));
@@ -417,7 +420,9 @@ function noteFor(conv, step) {
   // Always its own paragraph, so a note can never run into the instruction before it.
   const text = placeholdersOf(tpl).includes('note') ? expand(tpl, { note: step.userNote })
     : [expand(tpl, {}).trim(), step.userNote].filter(Boolean).join(' ');
-  return '\n\n' + text.replace(/^\s+/, '');
+  // A note always says whose it is: a wording that is nothing but {note} keeps the label.
+  const bare = !expand(tpl, { note: '' }).trim();
+  return '\n\n' + (bare ? expand(BUILTIN.note, { note: step.userNote }).trim() : text.replace(/^\s+/, ''));
 }
 
 /** The placeholders whose material is always sent, by wording: dropping one from the
@@ -490,7 +495,7 @@ function synthesisContent(conv, k) {
   for (const st of conv.steps.slice(0, k)) {
     if (st.kind === 'synth') continue;
     blocks.push(`===== ROUND: ${st.name} =====`);
-    const said = okTurns(st).length > 0;       // a message no model received was not said
+    const said = received(st);               // a message no model received was not said
     if (st.kind === 'room' && said) blocks.push(`--- The person who asked the question, to the whole room ---\n${st.text}`);
     if (st.kind === 'reply' && said) blocks.push(`--- The person who asked the question, to ${SEAT[st.seat].label} alone ---\n${st.text}`);
     for (const t of okTurns(st)) {
@@ -674,7 +679,9 @@ function choices(conv) {
   const revise = answered >= 2;
   const synth = answered >= 1;
   const avail = { review, revise, synth };
-  const last = [...conv.steps].reverse().find(s => s.kind !== 'reply');
+  // The path follows the last step for the whole room that is part of the conversation: a
+  // follow-up no model received does not move it.
+  const last = [...conv.steps].reverse().find(s => s.kind !== 'reply' && !(s.kind === 'room' && !received(s)));
   const path = ['review', 'revise', 'synth'];
   const from = !last ? -1 : { ask: 0, room: 0, review: 1, revise: 2, synth: 3 }[last.kind];
   let highlight = null;
@@ -714,11 +721,17 @@ const DIRECTED = [
  * anything at all, since only then would the synthesis have nothing to read.
  * Returns 'done', 'stopped', 'short' (fewer than two answering) or 'failed'.
  */
-async function runDirected(conv, hooks, synthSeat, onNotice = () => {}, instructions) {
+async function runDirected(conv, hooks, synthSeat, onNotice = () => {}, instructions, oneOff = {}) {
   let outcome = 'done';
+  // Saved defaults go with every round. An edit for the next step goes with the first round
+  // that sends that wording, and the rounds after it go back to the defaults (C4).
+  const left = Object.assign({}, oneOff);
+  const wordingNow = () => Object.assign({}, instructions, left);
+  const usedUp = step => { for (const k of Object.keys(step.sent || {})) delete left[k]; };
   for (let i = 0; i < DIRECTED.length; i++) {
     if (i > 0 && !conv.team.some(s => mayReview(conv, s, conv.steps.length))) { outcome = 'short'; break; }
-    const step = await runStep(conv, Object.assign({ instructions }, DIRECTED[i]), hooks);
+    const step = await runStep(conv, Object.assign({ instructions: wordingNow() }, DIRECTED[i]), hooks);
+    usedUp(step);
     if (step.stopped) return 'stopped';
     const ok = okTurns(step).length;
     if (answeredSeats(conv).size === 0) {
@@ -727,7 +740,7 @@ async function runDirected(conv, hooks, synthSeat, onNotice = () => {}, instruct
     }
     if (ok < 2 && i + 1 < DIRECTED.length) { onNotice('short', step); outcome = 'short'; break; }
   }
-  const step = await runStep(conv, { kind: 'synth', seat: synthesizerFor(conv.team, synthSeat), instructions }, hooks);
+  const step = await runStep(conv, { kind: 'synth', seat: synthesizerFor(conv.team, synthSeat), instructions: wordingNow() }, hooks);
   return step.stopped ? 'stopped' : outcome;
 }
 
@@ -869,7 +882,7 @@ function transcriptHtml(conv, css) {
     const replies = threadOf(rootId);
     if (!replies.length) return '';
     return `<div class="thread">${replies.map(r =>
-      `<div class="said"><span class="said-who">You, to ${esc(SEAT[r.seat].short)} alone${editedMark(r)}</span>` +
+      `<div class="said${received(r) ? '' : ' unreceived'}"><span class="said-who">You, to ${esc(SEAT[r.seat].short)} alone${received(r) ? '' : ' — not received'}${editedMark(r)}</span>` +
       `<div class="said-body">${esc(r.text)}</div></div>` +
       r.turns.map(t => turnHtml(t, ' in-thread')).join('')).join('')}</div>`;
   }
@@ -897,7 +910,7 @@ function transcriptHtml(conv, css) {
     parts.push(`<section class="round"><div class="round-head"><span class="round-num">${String(n).padStart(2, '0')}</span>` +
       `<h3 class="round-name">${esc(st.name)}</h3>${editedMark(st)}<span class="round-rule"></span></div>` +
       (st.note ? `<p class="round-note">${esc(st.note)}</p>` : '') +
-      (st.kind === 'room' ? `<div class="said"><span class="said-who">You, to the whole room</span>` +
+      (st.kind === 'room' ? `<div class="said${received(st) ? '' : ' unreceived'}"><span class="said-who">You, to the whole room${received(st) ? '' : ' — not received by any model'}</span>` +
         `<div class="said-body">${esc(st.text)}</div></div>` : '') + noteHtml(st));
     for (const t of st.turns) parts.push(turnHtml(t));
     parts.push('</section>');
@@ -905,7 +918,7 @@ function transcriptHtml(conv, css) {
 
   parts.push(`</main><footer><span>Produced by Room of Models in a browser tab. ${tot.turns} turns, ` +
     `${num(tot.tokens)} tokens, ${tot.cites} web sources, $${tot.cost.toFixed(2)} billed by OpenRouter. ` +
-    `Every turn is a real API call to the named vendor; any factual claims are the models' own.` +
+    `Every answer is a real API call to the named vendor; any factual claims are the models' own.` +
     `</span><span><code>${esc(conv.date)}</code></span></footer></div></body></html>`);
   return parts.join('\n');
 }
@@ -916,7 +929,7 @@ const Engine = {
   expand, templateFor, editedKeys, sentTo, placeholdersOf, missingPlaceholders, ALWAYS_SENT,
   newConversation, itemsBefore, seenBy, revealedBefore, unreadFor,
   planStep, contentFor, messagesFor, synthesisContent, roomRoster, streamOne, finish,
-  runStep, runDirected, choices, synthesizerFor, answeredSeats, ledger, splitConfidence,
+  runStep, runDirected, received, choices, synthesizerFor, answeredSeats, ledger, splitConfidence,
   esc, safeUrl, fmt, num, metaLine, synthByLine, transcriptHtml,
 };
 if (typeof module === 'object' && module.exports) module.exports = Engine;

@@ -186,6 +186,21 @@ await test('A message no model received is not part of the conversation: nobody 
   check(gpt.body.messages.at(-1).content.includes('to the whole room ---\nHALF-RECEIVED'), 'GPT did not catch up on a message Claude received');
 });
 
+await test('A message a model began to answer was received, even if the answer was cut off (finding 4)', async () => {
+  const script = c => (c.body.messages.at(-1).content === 'FIX-TO-2024') ? { text: 'Starting to fix', finish: 'length' } : defaultScript(c);
+  const { stub, conv, step } = room(script, ['opus', 'sol']);
+  await step({ kind: 'ask' });
+  await step({ kind: 'reply', seat: 'opus', parent: conv.steps[0].turns[0].id, text: 'FIX-TO-2024' });
+  check(!conv.steps[1].turns[0].ok, 'setup: the reply should be cut off');
+  const n = stub.calls.length;
+  await step({ kind: 'review' });
+  await step({ kind: 'synth', seat: 'sol' });
+  const gpt = stub.calls.slice(n).find(c => seatOf(c) === 'sol' && c.body.messages.length > 1);
+  check(joined(gpt).includes('FIX-TO-2024'), 'GPT was not shown a correction Claude received');
+  check(!joined(gpt).includes('Starting to fix'), 'the cut-off answer reached GPT');
+  check(joined(stub.calls.at(-1)).includes('FIX-TO-2024'), 'the synthesizer did not read the correction');
+});
+
 await test('A damaged event in the answer stream makes the answer a failure', async () => {
   const enc = new TextEncoder();
   globalThis.fetch = async () => new Response(new ReadableStream({ start(ctl) {

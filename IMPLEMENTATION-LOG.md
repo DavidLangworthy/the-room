@@ -190,3 +190,30 @@ group holding any non-built-in wording opens and shows a count, so "Save as my d
 saves something hidden (R5). F6 stands as decided: the page never inserts another model's name
 or words before the reveal; text the user writes is theirs, and the panel says so and warns on
 the obvious cases. The warning is a courtesy, not a guarantee.
+
+### Third pass on release 2: rule 1 confirmed; rules 2 and 3 narrowed
+Astra judged rule 1 sound and found rules 2 and 3 too broad in places (14 open: 8 major, 6
+minor, three of them test gaps). Changes:
+- **Rule 2, narrowed to C4's words, "that step alone".** An edit for the next step is used by
+  the step it went with, whatever happens; it is not given back after a failure (that let it
+  land on a different step, or follow into another conversation). The note is the user's own
+  text and stays in the box after a step nobody answered, where they can see it, resend it or
+  delete it. In Directed an edit goes to the first round that sends that wording; the rounds
+  after it use the saved defaults.
+- **Rule 3, narrowed to evidence.** A message was received if a model answered it or began to
+  (some of its answer came back). A correction a model started to answer before being cut off
+  is part of the thread the others and the synthesizer read. A message no model received is
+  marked "not received" on the page and in the download, and does not move the highlight.
+- **Closing word**'s filter (only models that have seen the room) applies to the Closing word
+  button only; Directed's Exchange round includes a model catching up, as v1 does.
+- **Saving defaults** changes only wordings touched in the panel or waiting for the next step;
+  a group counts every wording that is not plain built-in.
+- **The finished-step panel** says a step with no answer "may not have reached OpenRouter"
+  rather than calling it sent; the download's footer counts answers, not turns, as API calls.
+- **A bare `{note}`** keeps the built-in label, so a note always says it is the user's.
+- **Forget key** clears the stale-key warning.
+- Tests: first-sight Revise without `{other answers}`, the note body and the edited marks'
+  places in the download, Directed's middle rounds with saved defaults, a cut-off reply counted
+  as received, and Directed's Exchange with a recovering model (21 requests, as v1).
+Not changed: saved-default handling is tested in the browser, not by the node suites (they have
+no DOM); the name warning for blind wordings remains a courtesy (F6, as decided).
