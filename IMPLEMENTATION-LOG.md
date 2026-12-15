@@ -95,6 +95,18 @@ fails on the reviewed code (except F8, which strengthened a test of behaviour th
   argument only if one ran. **F13** only the synthesis's last line is its confidence.
   **F15** Save as PDF and Download work for any conversation with a step in it.
 
+### Cross-vendor review, round 2: verifying the repair
+Astra re-checked every fix: 14 of 15 FIXED, F12 PARTLY FIXED, and three regressions.
+- **F12** finished: the download claims an argument only for cross reviews or revises that
+  produced answers ("round after round" only for more than one).
+- **R1** (major) a synthesizer picked during a conversation was not the one the ask page showed
+  for the next Directed run. Both pickers now show one remembered choice.
+- **R3** an all-failed conversation, now downloadable, said every model answered. It now says
+  each model was asked.
+- **R2** records written by the pre-repair engine (with `step.instructions` or
+  `conv.defaults`) would replay with the built-in wording. Not fixed: that engine was never
+  deployed, so no such record exists; the format number stays 1.
+
 ### Open decisions built to the doc's recommendation (release 1)
 - Other models read a reply thread at the next cross review or revise (B4).
 - One instruction per step, the same for every model.

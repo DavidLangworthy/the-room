@@ -280,9 +280,12 @@ const fillAskPicker = () => {
   fillPicker($('synth-ask'), state.team);
   $('synth-ask-wrap').hidden = state.mode !== 'directed';
 };
+/** One remembered choice, shown the same by both pickers: a pick made during a conversation
+ *  is the one Directed uses next time. */
 function rememberSynth(id) {
   state.synthPick = id;
   try { localStorage.setItem(LS_SYNTH, id); } catch (_) {}
+  fillAskPicker();
 }
 
 /** Any conversation can be kept (D12), even one whose every answer failed or was stopped:
