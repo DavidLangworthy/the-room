@@ -190,6 +190,33 @@ group holding any non-built-in wording opens and shows a count, so "Save as my d
 saves something hidden (R5). F6 stands as decided: the page never inserts another model's name
 or words before the reveal; text the user writes is theirs, and the panel says so and warns on
 the obvious cases. The warning is a courtesy, not a guarantee.
+
+### Third pass on release 2: rule 1 confirmed; rules 2 and 3 narrowed
+Astra judged rule 1 sound and found rules 2 and 3 too broad in places (14 open: 8 major, 6
+minor, three of them test gaps). Changes:
+- **Rule 2, narrowed to C4's words, "that step alone".** An edit for the next step is used by
+  the step it went with, whatever happens; it is not given back after a failure (that let it
+  land on a different step, or follow into another conversation). The note is the user's own
+  text and stays in the box after a step nobody answered, where they can see it, resend it or
+  delete it. In Directed an edit goes to the first round that sends that wording; the rounds
+  after it use the saved defaults.
+- **Rule 3, narrowed to evidence.** A message was received if a model answered it or began to
+  (some of its answer came back). A correction a model started to answer before being cut off
+  is part of the thread the others and the synthesizer read. A message no model received is
+  marked "not received" on the page and in the download, and does not move the highlight.
+- **Closing word**'s filter (only models that have seen the room) applies to the Closing word
+  button only; Directed's Exchange round includes a model catching up, as v1 does.
+- **Saving defaults** changes only wordings touched in the panel or waiting for the next step;
+  a group counts every wording that is not plain built-in.
+- **The finished-step panel** says a step with no answer "may not have reached OpenRouter"
+  rather than calling it sent; the download's footer counts answers, not turns, as API calls.
+- **A bare `{note}`** keeps the built-in label, so a note always says it is the user's.
+- **Forget key** clears the stale-key warning.
+- Tests: first-sight Revise without `{other answers}`, the note body and the edited marks'
+  places in the download, Directed's middle rounds with saved defaults, a cut-off reply counted
+  as received, and Directed's Exchange with a recovering model (21 requests, as v1).
+Not changed: saved-default handling is tested in the browser, not by the node suites (they have
+no DOM); the name warning for blind wordings remains a courtesy (F6, as decided).
 ## Release 3: history (requirements D1–D11)
 
 - **Where.** One IndexedDB database (`room-of-models`) with two stores: conversations and
@@ -228,6 +255,39 @@ the obvious cases. The warning is a courtesy, not a guarantee.
 - **The address.** v2 already redirects the default Azure hostname to roomofmodels.site, so
   history has one home. The `www` name still needs an Azure change (not made: David's call).
 
+### Cross-vendor review of release 3 (GPT-6.3 Astra, read-only)
+24 findings: 1 blocker, 14 major, 8 minor, 1 nit. Fixed:
+- **Private at start-up (blocker, F8).** Asking waits for the saved settings; if the Private
+  switch cannot be read, it is taken as on.
+- **Two tabs (F1).** A save reads and writes in one transaction, on top of the revision it was
+  read from. If another tab has since continued or deleted the conversation, nothing is
+  written, the page says this copy is no longer being saved, and the history keeps the other
+  tab's version.
+- **Import (F2–F7, F13–F18).** Revisions and dates are kept, so order and "which copy is newer"
+  survive a move (F7, F18); importing is how a deleted conversation comes back. Every frame is
+  checked against what its kind of step could have sent (an Ask shows only its question, a
+  cross review only earlier items, never the model's own answers) (F3); a turn is answered only
+  with the same evidence the live page requires (F4); seats and wordings are own properties
+  only (F5); limits are far above anything the page writes, and a value over one refuses the
+  file rather than shortening it (F6); the id counter comes from the ids (F14); repeated
+  references are dropped and the whole import is bounded (F15); the file size limit is 1 GB
+  (F16); each entry's checksum and length are checked (F17); export folder names use only a
+  checked date (F2). Saved instructions in an imported file are offered, listed, and applied
+  only on the user's say-so (F13).
+- **The open conversation (F9, F11).** Deleting it clears the page and the question box; a
+  private question is cleared on New question. A late history read cannot replace a run that
+  started meanwhile, and a step's callbacks only draw into the conversation they belong to.
+- **Saving (F10, F12, F22).** "Your move" appears once the save has landed ("saving…" until
+  then); closing the page mid-answer or mid-save asks first. A failed save is reported per
+  conversation; Save keeps the private mark until the write commits. Bulk import and delete
+  report what was done and refresh the list even on failure.
+- **Errors (F19, F24).** A key echoed in a provider's error is cut out before anything is
+  stored or exported; failure details survive reopening for Copy diagnostics.
+- **Wording (F20).** "Where your data goes" says that continuing a conversation sends its earlier
+  answers to OpenRouter again, and that Private and a private window keep nothing.
+- **Drawer (F21), download (F23).** The page behind the drawer is inert while it is open and
+  focus returns to History; Escape while renaming cancels the rename only. The downloaded file
+  no longer leaves room for a history panel it does not have.
 ## Release 4: install and polish
 
 - **Installable.** `site/v2/manifest.webmanifest` with icons rendered from the Tandem Works mark

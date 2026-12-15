@@ -51,6 +51,24 @@ function idbBackend(name = HISTORY_DB) {
     get: (store, key) => tx(store, 'readonly', s => s.get(key)),
     put: (store, value) => tx(store, 'readwrite', s => s.put(value)),
     del: (store, key) => tx(store, 'readwrite', s => s.delete(key)),
+    /** Read a record and decide what to write, in one transaction: another tab cannot slip
+     *  a write in between. fn(prev) returns { value } to write, or anything else to leave it. */
+    update: async (store, key, fn) => {
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const t = db.transaction(store, 'readwrite');
+        const s = t.objectStore(store);
+        let out;
+        const g = s.get(key);
+        g.onsuccess = () => {
+          try { out = fn(g.result); if (out && out.value !== undefined) s.put(out.value); }
+          catch (e) { out = { error: e }; t.abort(); }
+        };
+        t.oncomplete = () => resolve(out);
+        t.onerror = () => reject(t.error);
+        t.onabort = () => reject((out && out.error) || t.error || new Error('aborted'));
+      });
+    },
   };
 }
 
@@ -64,6 +82,11 @@ function memoryBackend() {
     get: async (store, key) => copy(stores[store].get(key)),
     put: async (store, value) => { stores[store].set(keyOf(store, value), copy(value)); },
     del: async (store, key) => { stores[store].delete(key); },
+    update: async (store, key, fn) => {
+      const out = fn(copy(stores[store].get(key)));
+      if (out && out.value !== undefined) stores[store].set(key, copy(out.value));
+      return out;
+    },
   };
 }
 
@@ -87,17 +110,42 @@ function makeStore(backend) {
       const c = await backend.get('conversations', id);
       return c && !c.deleted ? c : null;
     },
-    /** Save a conversation as it is now. Returns the stored revision. */
+    /** Save a conversation as it is now, on top of the copy it was read from. If the stored
+     *  copy has moved on since (another tab continued it, or deleted it), nothing is written
+     *  and the error says which: a stale tab never undoes a deletion or a newer answer. */
     async write(conv) {
-      const prev = await backend.get('conversations', conv.id);
-      conv.rev = Math.max(conv.rev || 0, prev ? prev.rev || 0 : 0) + 1;
-      conv.updated = new Date().toISOString();
-      await backend.put('conversations', JSON.parse(JSON.stringify(conv)));
+      const value = JSON.parse(JSON.stringify(conv));
+      delete value.private;
+      const out = await backend.update('conversations', conv.id, prev => {
+        if (prev && prev.deleted) return { conflict: 'deleted' };
+        if (prev && (prev.rev || 0) !== (conv.rev || 0)) return { conflict: 'changed' };
+        value.rev = (prev ? prev.rev || 0 : 0) + 1;
+        value.updated = new Date().toISOString();
+        return { value };
+      });
+      if (out.conflict) { const e = new Error(`conversation ${out.conflict} elsewhere`); e.conflict = out.conflict; throw e; }
+      conv.rev = out.value.rev;
+      conv.updated = out.value.updated;
       return conv.rev;
     },
+    /** Bring in a copy from an export, as it was: its revision and its dates are kept, so the
+     *  history keeps its order and a later copy can be told from an earlier one. A copy no
+     *  newer than one already here is left out. Importing is how a deleted one comes back. */
+    async restore(conv) {
+      const value = JSON.parse(JSON.stringify(conv));
+      delete value.private;
+      const out = await backend.update('conversations', conv.id, prev => {
+        if (prev && !prev.deleted && (prev.rev || 0) >= (conv.rev || 0)) return { kept: true };
+        if (prev && prev.deleted) value.rev = Math.max(conv.rev || 0, (prev.rev || 0) + 1);
+        if (!value.updated) value.updated = new Date().toISOString();
+        return { value, added: true };
+      });
+      return !!out.added;
+    },
     async remove(id) {
-      const prev = await backend.get('conversations', id);
-      await backend.put('conversations', { id, deleted: true, rev: (prev ? prev.rev || 0 : 0) + 1, updated: new Date().toISOString() });
+      await backend.update('conversations', id, prev => ({
+        value: { id, deleted: true, rev: (prev ? prev.rev || 0 : 0) + 1, updated: new Date().toISOString() },
+      }));
     },
     async removeAll() {
       for (const c of await backend.all('conversations')) if (!c.deleted) await this.remove(c.id);
@@ -124,12 +172,23 @@ function titleFor(question) {
  */
 const STEP_KINDS = ['ask', 'review', 'revise', 'room', 'reply', 'synth'];
 const RESTATES = [false, true, 'restate', 'restate, blind'];
-const str = (v, max = 400000) => (typeof v === 'string' ? v.slice(0, max) : '');
+// The prompts each kind of step can have sent: a turn claiming another is refused.
+const PROMPTS_BY_KIND = {
+  ask: ['ask'], room: ['room_message', 'room_message, room revealed'],
+  reply: ['reply', 'reply, room revealed'], review: ['critique', 'reconsider', 'exchange'],
+  revise: ['revise', 'revise, first sight', 'revise, nothing new'], synth: ['synthesis'],
+};
+// Limits are far above anything the page writes, so a real conversation is never cut; a
+// value over one is refused rather than silently shortened.
+const LIMIT = 2000000;
+const str = (v, max = LIMIT) => (typeof v === 'string' && v.length <= max ? v : '');
+const tooLong = (v, max = LIMIT) => typeof v === 'string' && v.length > max;
+const isoOk = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(v) ? v : '';
 const num0 = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const idOk = (v, prefix) => typeof v === 'string' && new RegExp(`^${prefix}\\d{1,7}$`).test(v);
 
 function sanitizeMeta(m) {
-  if (!m || typeof m !== 'object') return null;
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return null;
   const out = {
     model: str(m.model, 200), ok: m.ok === true,
     usage: null, finish: typeof m.finish === 'string' ? m.finish.slice(0, 40) : null,
@@ -147,55 +206,85 @@ function sanitizeMeta(m) {
   if (m.aborted === true) out.aborted = true;
   if (num0(m.http) !== null) out.http = m.http;
   if (typeof m.served === 'string') out.served = m.served.slice(0, 200);
+  // What Copy diagnostics reports: kept, bounded.
+  if (typeof m.errorBody === 'string') out.errorBody = m.errorBody.slice(0, 1500);
+  if (num0(m.errorAfterChars) !== null) out.errorAfterChars = m.errorAfterChars;
+  if (m.errorDetail && typeof m.errorDetail === 'object') {
+    try { const j = JSON.stringify(m.errorDetail); if (j.length <= 4000) out.errorDetail = JSON.parse(j); } catch (_) {}
+  }
   return out;
 }
 
-function sanitizeConversation(raw, E) {
+const FAILED_FINISHES = ['length', 'error', 'content_filter'];
+
+function sanitizeConversation(raw, E, info = {}) {
+  const seatOk = id => typeof id === 'string' && Object.hasOwn(E.SEAT, id);
+  const keyOk = k => typeof k === 'string' && Object.hasOwn(E.BUILTIN, k);
   if (!raw || typeof raw !== 'object' || raw.format !== E.FORMAT) return null;
   if (typeof raw.id !== 'string' || !/^c[a-z0-9]{4,40}$/.test(raw.id)) return null;
   const team = Array.isArray(raw.team) ? E.SEATS.map(s => s.id).filter(id => raw.team.includes(id)) : [];
-  if (!team.length || typeof raw.question !== 'string' || !raw.question.trim()) return null;
+  if (!team.length || typeof raw.question !== 'string' || !raw.question.trim() || tooLong(raw.question)) return null;
   const conv = {
-    format: E.FORMAT, id: raw.id, created: str(raw.created, 40), question: str(raw.question, 20000),
-    date: str(raw.date, 80), mode: raw.mode === 'directed' ? 'directed' : 'converse', team,
-    models: {}, steps: [], seq: 0, title: str(raw.title, 200) || titleFor(raw.question),
-    rev: num0(raw.rev) || 0, updated: str(raw.updated, 40),
+    format: E.FORMAT, id: raw.id, created: isoOk(raw.created), question: raw.question,
+    date: str(raw.date, 200), mode: raw.mode === 'directed' ? 'directed' : 'converse', team,
+    models: {}, steps: [], seq: 0, title: str(raw.title, 400) || titleFor(raw.question),
+    rev: Number.isInteger(raw.rev) && raw.rev > 0 ? raw.rev : 0, updated: isoOk(raw.updated),
   };
   for (const id of team) conv.models[id] = str(raw.models && raw.models[id], 200) || E.SEAT[id].model;
   const ids = new Set();
+  const earlier = new Set();       // everything a turn could have been shown: earlier items only
   let seq = 0;
+  let askId = null;
   const bump = id => { const n = parseInt(id.slice(1), 10); if (n > seq) seq = n; };
   for (const s of Array.isArray(raw.steps) ? raw.steps : []) {
     if (!s || !STEP_KINDS.includes(s.kind) || !idOk(s.id, 's') || ids.has(s.id)) return null;
+    if (s.kind === 'ask' && (askId || conv.steps.length)) return null;   // one Ask, and first
+    if (s.kind !== 'ask' && !askId) return null;
+    if (tooLong(s.text) || tooLong(s.userNote)) return null;
     ids.add(s.id); bump(s.id);
+    if (s.kind === 'ask') askId = s.id;
     const step = {
-      id: s.id, kind: s.kind, name: str(s.name, 200) || E.STEP_NAMES[s.kind], note: str(s.note, 2000),
-      text: str(s.text, 20000), seat: E.SEAT[s.seat] ? s.seat : null,
+      id: s.id, kind: s.kind, name: str(s.name, 200) || E.STEP_NAMES[s.kind], note: str(s.note, 4000),
+      text: str(s.text), seat: seatOk(s.seat) ? s.seat : null,
       parent: idOk(s.parent, 't') ? s.parent : null,
       instruction: ['critique', 'reconsider', 'exchange'].includes(s.instruction) ? s.instruction : null,
-      userNote: str(s.userNote, 20000), started: str(s.started, 40), turns: [],
+      userNote: str(s.userNote), started: isoOk(s.started), turns: [],
       done: true,
     };
     if ((s.kind === 'reply' || s.kind === 'synth') && !step.seat) return null;
     if (s.stopped === true) step.stopped = true;
-    if (s.sent && typeof s.sent === 'object') {
+    if (s.sent && typeof s.sent === 'object' && !Array.isArray(s.sent)) {
       step.sent = {};
-      for (const [k, v] of Object.entries(s.sent)) if (k in E.BUILTIN && typeof v === 'string') step.sent[k] = v.slice(0, 40000);
+      for (const [k, v] of Object.entries(s.sent)) if (keyOk(k) && typeof v === 'string' && !tooLong(v)) step.sent[k] = v;
     }
     let interrupted = false;
+    const seatsHere = new Set();
     for (const t of Array.isArray(s.turns) ? s.turns : []) {
-      if (!t || !idOk(t.id, 't') || ids.has(t.id) || !E.SEAT[t.seat]) return null;
-      ids.add(t.id); bump(t.id);
+      if (!t || !idOk(t.id, 't') || ids.has(t.id) || !seatOk(t.seat) || seatsHere.has(t.seat)) return null;
+      if (tooLong(t.text)) return null;
+      ids.add(t.id); bump(t.id); seatsHere.add(t.seat);
       const f = t.frame || {};
-      if (typeof f.prompt !== 'string' || !(f.prompt in E.BUILTIN) || !Array.isArray(f.shown)) return null;
+      if (!keyOk(f.prompt) || !PROMPTS_BY_KIND[s.kind].includes(f.prompt) || !Array.isArray(f.shown)) return null;
+      // A frame may name only what that kind of step could have sent: an Ask shows only its
+      // question; a follow-up or reply only itself and the question; a cross review or revise
+      // only earlier items, never the model's own answers; a synthesis keeps none.
+      const shown = [...new Set(f.shown.filter(x => typeof x === 'string'))];
+      let frameShown;
+      if (s.kind === 'ask') frameShown = [s.id];
+      else if (s.kind === 'room' || s.kind === 'reply') frameShown = shown.filter(x => x === askId || x === s.id);
+      else if (s.kind === 'synth') frameShown = [];
+      else frameShown = shown.filter(x => earlier.has(x) && !ownTurn(conv, x, t.seat)).slice(0, 5000);
+      const restated = s.kind === 'ask' || s.kind === 'synth' ? false : RESTATES.includes(f.restated) ? f.restated : false;
+      const meta = sanitizeMeta(t.meta);
+      const text = str(t.text);
       const turn = {
         id: t.id, seat: t.seat, model: str(t.model, 200) || E.SEAT[t.seat].model,
-        frame: {
-          prompt: f.prompt,
-          shown: f.shown.filter(x => idOk(x, 's') || idOk(x, 't')).slice(0, 5000),
-          restated: RESTATES.includes(f.restated) ? f.restated : false,
-        },
-        text: str(t.text), ok: t.ok === true, meta: sanitizeMeta(t.meta),
+        frame: { prompt: f.prompt, shown: frameShown, restated },
+        text,
+        // A turn counts as answered only with the same evidence the live page requires.
+        ok: t.ok === true && !!meta && meta.ok === true && !!text.trim() && !meta.error &&
+            !FAILED_FINISHES.includes(meta.finish),
+        meta,
       };
       // A turn still in flight when the tab closed never finished: it is a failure (A7).
       if (t.pending === true || !turn.meta) {
@@ -205,23 +294,27 @@ function sanitizeConversation(raw, E) {
         turn.meta.error = 'interrupted — the page closed before this answer finished';
         interrupted = true;
       }
-      if (turn.ok && !turn.text.trim()) turn.ok = false;
       if (Array.isArray(t.attempts)) {
         turn.attempts = t.attempts.slice(0, 20).map(x => ({ meta: sanitizeMeta(x && x.meta) })).filter(x => x.meta);
       }
       step.turns.push(turn);
     }
-    if (interrupted) step.stopped = true;
+    if (interrupted) { step.stopped = true; info.interrupted = true; }
     conv.steps.push(step);
+    if (s.kind === 'ask' || s.kind === 'room' || s.kind === 'reply') earlier.add(s.id);
+    for (const t of step.turns) earlier.add(t.id);
   }
   // Every reference must point at something in this conversation.
   const turnIds = new Set(conv.steps.flatMap(s => s.turns.map(t => t.id)));
-  for (const s of conv.steps) {
-    if (s.kind === 'reply' && !turnIds.has(s.parent)) return null;
-    for (const t of s.turns) t.frame.shown = t.frame.shown.filter(x => ids.has(x));
-  }
-  conv.seq = Math.max(seq, num0(raw.seq) || 0);
+  for (const s of conv.steps) if (s.kind === 'reply' && !turnIds.has(s.parent)) return null;
+  // The id counter comes from the ids themselves, never from the file.
+  conv.seq = seq;
   return conv;
+}
+
+function ownTurn(conv, id, seat) {
+  for (const s of conv.steps) for (const t of s.turns) if (t.id === id) return t.seat === seat;
+  return false;
 }
 
 /* ------------------------------------------------------------------- zip ----
@@ -280,7 +373,7 @@ function makeZip(files, when = new Date()) {
   return out;
 }
 
-const ZIP_LIMIT = 64 * 1024 * 1024;   // refuse anything that unpacks larger: history is text
+const ZIP_LIMIT = 256 * 1024 * 1024;  // one entry: refuse anything that unpacks larger
 
 /** The entries of a zip, by name -> async () => text. Only reads what is asked for. */
 function readZip(bytes) {
@@ -298,6 +391,7 @@ function readZip(bytes) {
   for (let n = 0; n < count; n++) {
     if (p + 46 > b.length || v.getUint32(p, true) !== 0x02014b50) throw new Error('The zip file is damaged.');
     const method = v.getUint16(p + 10, true);
+    const crc = v.getUint32(p + 16, true);
     const size = v.getUint32(p + 20, true), usize = v.getUint32(p + 24, true);
     const nlen = v.getUint16(p + 28, true), xlen = v.getUint16(p + 30, true), clen = v.getUint16(p + 32, true);
     const at = v.getUint32(p + 42, true);
@@ -308,7 +402,12 @@ function readZip(bytes) {
       if (v.getUint32(at, true) !== 0x04034b50) throw new Error('The zip file is damaged.');
       const start = at + 30 + v.getUint16(at + 26, true) + v.getUint16(at + 28, true);
       const raw = b.subarray(start, start + size);
-      if (method === 0) return dec.decode(raw);
+      // A damaged file must not be imported as if it were whole.
+      const whole = bytes => {
+        if (bytes.length !== usize || crc32(bytes) !== crc) throw new Error(`${name} is damaged (its checksum does not match).`);
+        return dec.decode(bytes);
+      };
+      if (method === 0) return whole(raw);
       if (method !== 8) throw new Error(`${name} uses a compression this page cannot read.`);
       const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
       const reader = stream.getReader();
@@ -321,7 +420,7 @@ function readZip(bytes) {
         if (total > ZIP_LIMIT) { reader.cancel(); throw new Error(`${name} is too large to import.`); }
         parts.push(value);
       }
-      return dec.decode(await new Blob(parts).arrayBuffer());
+      return whole(new Uint8Array(await new Blob(parts).arrayBuffer()));
     };
   }
   return entries;
@@ -371,7 +470,8 @@ function exportZip(convs, E, css, settings) {
   const files = [];
   const used = new Set();
   for (const c of convs) {
-    let dir = `${(c.created || '').slice(0, 10)}-${slugOf(c.question)}`.replace(/^-/, '');
+    const day = /^\d{4}-\d{2}-\d{2}/.test(c.created || '') ? c.created.slice(0, 10) + '-' : '';
+    let dir = day + slugOf(c.question);
     while (used.has(dir)) dir += '-2';
     used.add(dir);
     files.push(...conversationFiles(c, E, css, dir));
@@ -387,13 +487,23 @@ function exportZip(convs, E, css, settings) {
 }
 
 /** Read an exported zip. Only the data files are read; the rest is ignored. */
+const IMPORT_TOTAL = 1024 * 1024 * 1024;   // all data files together
+const IMPORT_COUNT = 20000;
+
 async function importZip(bytes, E) {
   const entries = readZip(bytes);
   const out = { conversations: [], refused: 0, settings: null };
+  let total = 0, count = 0;
   for (const [name, read] of Object.entries(entries)) {
     if (/(^|\/)conversation\.json$/.test(name)) {
-      let parsed = null;
-      try { parsed = JSON.parse(await read()); } catch (_) { out.refused++; continue; }
+      if (++count > IMPORT_COUNT) throw new Error('This file holds more conversations than one import can take.');
+      let parsed = null, text;
+      try {
+        text = await read();
+        total += text.length;
+        if (total > IMPORT_TOTAL) throw new Error('This file is too large to import in one go.');
+        parsed = JSON.parse(text);
+      } catch (e) { if (/too large|damaged/.test(e.message)) { out.refused++; if (/too large/.test(e.message)) throw e; continue; } out.refused++; continue; }
       const conv = parsed && sanitizeConversation(parsed.conversation, E);
       if (conv) out.conversations.push(conv); else out.refused++;
     } else if (name === 'settings.json') {
