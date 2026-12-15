@@ -4,7 +4,7 @@
 import { createRequire } from 'module';
 import { loadV1 } from './lib/v1.mjs';
 
-const E = createRequire(import.meta.url)('../site/v2/engine.js');
+const E = createRequire(import.meta.url)(process.env.ENGINE || '../site/v2/engine.js');
 const v1 = loadV1(async () => { throw new Error('no network in this test'); });
 v1.restoreDate();
 

@@ -121,6 +121,9 @@ concise — a few tight paragraphs at most.`,
     'Rewrite your answer to the original question in light of what the others said. Keep what ' +
     'held up, fix what did not, and say what you changed.',
 
+  // The user's note for one step, added after that step's instruction (C9).
+  note: '\n\nA note from the person who asked the question, for this step only: {note}',
+
   synthesis:
     'You are the synthesizer for this run. {roster} were asked: "{question}"{absent}\n\nHere is ' +
     'the entire conversation, in order:\n\n{conversation}\n\nWrite the strongest combined answer ' +
@@ -255,6 +258,8 @@ function planStep(conv, spec) {
     seat: spec.seat || null,          // reply: who it was for. synth: who wrote it.
     parent: spec.parent || null,      // reply: the answer its thread hangs under
     instruction: spec.instruction || null,
+    // The user's note for this step (C9). Only steps that send an instruction take one.
+    userNote: ['review', 'revise', 'synth'].includes(spec.kind) && spec.userNote ? String(spec.userNote) : '',
     started: new Date().toISOString(),
     turns: [],
   };
@@ -305,6 +310,7 @@ function planStep(conv, spec) {
     return typeof own === 'string' ? own : BUILTIN[key];
   };
   const keys = new Set();
+  if (step.userNote) keys.add('note');
   for (const { seat, frame } of sends) {
     keys.add(frame.prompt);
     if (typeof frame.restated === 'string') keys.add(frame.restated);
@@ -372,7 +378,30 @@ function contentFor(conv, k, turn, idx = itemIndex(conv)) {
   }
   const lead = f.restated
     ? expand(templateFor(conv, step, f.restated === true ? 'restate' : f.restated), { question: conv.question }) : '';
-  return lead + body;
+  return lead + body + noteFor(conv, step);
+}
+
+/** The user's note for one step (C9): added after that step's instruction, marked as
+ *  theirs, for that step only. A follow-up or reply is the user's message already. */
+function noteFor(conv, step) {
+  return step.userNote ? expand(templateFor(conv, step, 'note'), { note: step.userNote }) : '';
+}
+
+/** What one turn was sent, exactly as sent (C3): every message, system prompt first. */
+function sentTo(conv, k, turn) {
+  return messagesFor(conv, k, turn.seat, turn.frame);
+}
+
+/** The placeholders a template uses, in order of first appearance. */
+function placeholdersOf(tpl) {
+  return [...new Set([...String(tpl).matchAll(/\{([a-z][a-z ]*)\}/g)].map(m => m[1]))];
+}
+
+/** Placeholders the built-in wording of `key` uses that `text` has dropped. Dropping one
+ *  is allowed (C4 asks for a warning, not a block): the material is simply not inserted. */
+function missingPlaceholders(key, text) {
+  const have = new Set(placeholdersOf(text));
+  return placeholdersOf(BUILTIN[key] || '').filter(p => !have.has(p));
 }
 
 /** The room as a sentence, for the system prompt — built from who is seated. */
@@ -433,7 +462,7 @@ function synthesisContent(conv, k) {
       `usable answer in any round; do not attribute a position to ${missing.length > 1 ? 'them' : 'it'}.`
     : '';
   return expand(templateFor(conv, step, 'synthesis'),
-    { roster, question: conv.question, absent, conversation: blocks.join('\n\n') });
+    { roster, question: conv.question, absent, conversation: blocks.join('\n\n') }) + noteFor(conv, step);
 }
 
 /* ------------------------------------------------------------ transport ---- */
@@ -628,11 +657,11 @@ const DIRECTED = [
  * anything at all, since only then would the synthesis have nothing to read.
  * Returns 'done', 'stopped', 'short' (fewer than two answering) or 'failed'.
  */
-async function runDirected(conv, hooks, synthSeat, onNotice = () => {}) {
+async function runDirected(conv, hooks, synthSeat, onNotice = () => {}, instructions) {
   let outcome = 'done';
   for (let i = 0; i < DIRECTED.length; i++) {
     if (i > 0 && !conv.team.some(s => mayReview(conv, s, conv.steps.length))) { outcome = 'short'; break; }
-    const step = await runStep(conv, DIRECTED[i], hooks);
+    const step = await runStep(conv, Object.assign({ instructions }, DIRECTED[i]), hooks);
     if (step.stopped) return 'stopped';
     const ok = okTurns(step).length;
     if (answeredSeats(conv).size === 0) {
@@ -641,7 +670,7 @@ async function runDirected(conv, hooks, synthSeat, onNotice = () => {}) {
     }
     if (ok < 2 && i + 1 < DIRECTED.length) { onNotice('short', step); outcome = 'short'; break; }
   }
-  const step = await runStep(conv, { kind: 'synth', seat: synthesizerFor(conv.team, synthSeat) }, hooks);
+  const step = await runStep(conv, { kind: 'synth', seat: synthesizerFor(conv.team, synthSeat), instructions }, hooks);
   return step.stopped ? 'stopped' : outcome;
 }
 
@@ -764,6 +793,10 @@ function transcriptHtml(conv, css) {
       `<span class="seat-chip seat-${id}"><span class="dot"></span><span class="who">${SEAT[id].short}</span>` +
       `<span class="vendor">${SEAT[id].vendor}</span></span>`).join('')}</div></header><main>`);
 
+  // C7: a step sent with wording other than the built-in says so, here as on the page.
+  const editedMark = st => (editedKeys(st).length ? ' <span class="edited">edited instructions</span>' : '');
+  const noteHtml = st => (st.userNote ? `<div class="said"><span class="said-who">Your note for this step</span>` +
+    `<div class="said-body">${esc(st.userNote)}</div></div>` : '');
   const threadOf = rootId => conv.steps.filter(s => s.kind === 'reply' && s.parent === rootId);
   const turnHtml = (t, cls = '') => t.ok
     ? `<article class="turn seat-${t.seat}${cls}"><div class="turn-head">` +
@@ -794,7 +827,7 @@ function transcriptHtml(conv, css) {
         continue;
       }
       const { clean, confidence } = splitConfidence(t.text);
-      parts.push(`<div class="synth"><div class="by">${esc(synthByLine(st.seat))}</div>` +
+      parts.push(`<div class="synth"><div class="by">${esc(synthByLine(st.seat))}${editedMark(st)}</div>${noteHtml(st)}` +
         `<h2>The strongest answer the room can support</h2><div class="synth-body">${fmt(clean)}</div>` +
         (confidence == null ? '' :
           `<div class="conf"><span class="conf-label">Stated confidence</span>` +
@@ -803,10 +836,10 @@ function transcriptHtml(conv, css) {
       continue;
     }
     parts.push(`<section class="round"><div class="round-head"><span class="round-num">${String(n).padStart(2, '0')}</span>` +
-      `<h3 class="round-name">${esc(st.name)}</h3><span class="round-rule"></span></div>` +
+      `<h3 class="round-name">${esc(st.name)}</h3>${editedMark(st)}<span class="round-rule"></span></div>` +
       (st.note ? `<p class="round-note">${esc(st.note)}</p>` : '') +
       (st.kind === 'room' ? `<div class="said"><span class="said-who">You, to the whole room</span>` +
-        `<div class="said-body">${esc(st.text)}</div></div>` : ''));
+        `<div class="said-body">${esc(st.text)}</div></div>` : '') + noteHtml(st));
     for (const t of st.turns) parts.push(turnHtml(t));
     parts.push('</section>');
   }
@@ -821,7 +854,7 @@ function transcriptHtml(conv, css) {
 /* ------------------------------------------------------------- exports ---- */
 const Engine = {
   API, MAX_TOKENS, FORMAT, SEATS, SEAT, DEFAULT_SYNTHESIZER, BUILTIN, STEP_NAMES, DIRECTED,
-  expand, templateFor, editedKeys, newConversation, itemsBefore, seenBy, revealedBefore, unreadFor,
+  expand, templateFor, editedKeys, sentTo, placeholdersOf, missingPlaceholders, newConversation, itemsBefore, seenBy, revealedBefore, unreadFor,
   planStep, contentFor, messagesFor, synthesisContent, roomRoster, streamOne, finish,
   runStep, runDirected, choices, synthesizerFor, answeredSeats, ledger, splitConfidence,
   esc, safeUrl, fmt, num, metaLine, synthByLine, transcriptHtml,
