@@ -408,3 +408,28 @@ choose each step' words."
   for a stored key that cannot be used, so it can be removed; the dialog is described by its
   status line and, once connected, opens with Close focused; two error messages named the old
   button.
+
+## After release: connecting, second pass (David's request)
+"Make the ask the room greyed out or something until there is a connection. Make the default
+something reasonable like $20. The 1 2 look like steps not alternates. Maybe make this a flow
+where a user makes the choice then sees the rest."
+- **Ask the room** is disabled (greyed) until this browser is connected. Below the controls a
+  short panel says why and carries the **Connect to OpenRouter** button; it disappears once
+  connected and comes back on Disconnect.
+- **The spending limit** for signing in defaults to $20.
+- **The dialog is a choice, then the rest.** It opens on "How would you like to connect?" with
+  two cards, "Sign in with my OpenRouter account" (easiest) and "Paste a key I already have".
+  Choosing one shows only that way, with "Other ways to connect" to go back. "Stay connected
+  on this device" appears in either way. Enter in the limit signs in; Enter in the key box uses
+  the key.
+- The preview's header wraps to two rows below 1100px: with five items its Preview tag
+  overlapped the logo at laptop widths.
+- Astra's short review (7 findings) — fixed: the dialog does its own checking (`novalidate`), so
+  a spending limit left invalid in the hidden sign-in stage no longer blocks pasting a key or
+  closing; a pasted key must look like an OpenRouter key and is checked with OpenRouter
+  (`GET /api/v1/key`, on openrouter.ai) before it replaces anything — if OpenRouter cannot be
+  reached it is used unchecked and the dialog says so; Disconnect stops a step or Directed run
+  still going on the old key, and Ask re-checks for a key after the settings load; the enabled
+  Ask is no longer described by the hidden "connect first" panel; focus moves to Ask when the
+  button that opened the dialog disappears; sign-in errors open on the sign-in stage; the panel
+  only promises "once on this device" with Stay connected on.
