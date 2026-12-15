@@ -454,3 +454,11 @@ bare 402 counts as no credit. Judgment calls:
   Step estimates say when they exceed what is left.
 - A stray "}" left in v2.css by PR #20 silently dropped the first rule after it; removed, and
   test/css.mjs now checks every stylesheet's braces balance.
+- David found the step choices messy: three boxes of different widths, ragged on the right,
+  the Synthesize picker bolted on, and the price (later also a warning) appended to each
+  description. They are now an even row of three cards (one column below 720px): name,
+  description, and the price on its own last line, level across the row; the Synthesize
+  picker sits in its card's bottom corner. Warnings no longer repeat on every card: one small
+  panel above the steps says when the key is used up or nearly so, with Raise the limit.
+  Round notices put their words first and their actions (Add credits / Raise the limit, Try
+  them all again, Copy diagnostics) in one row of buttons.

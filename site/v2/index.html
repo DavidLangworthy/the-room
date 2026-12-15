@@ -129,17 +129,20 @@
         <p class="next-label" id="next-label">What next?</p>
         <button class="linkish instr-link" id="open-instr" type="button">Instructions</button>
       </div>
-      <p class="key-left" id="key-left" hidden></p>
+      <div class="key-left" id="key-left" hidden></div>
       <p class="pending" id="pending" hidden>Your edited instructions go with the next step you take.
         <button class="linkish" id="discard-pending" type="button">Discard them</button></p>
       <div class="next-row">
         <button class="step-b" id="do-review" type="button">Cross review
-          <span class="step-hint">each reads the others and responds</span></button>
+          <span class="step-hint">each reads the others and responds</span>
+          <span class="step-cost"></span></button>
         <button class="step-b" id="do-revise" type="button">Revise
-          <span class="step-hint">each rewrites its own answer</span></button>
+          <span class="step-hint">each rewrites its own answer</span>
+          <span class="step-cost"></span></button>
         <span class="synth-pick">
           <button class="step-b" id="do-synth" type="button">Synthesize
-            <span class="step-hint">one model combines it all</span></button>
+            <span class="step-hint">one model combines it all</span>
+            <span class="step-cost"></span></button>
           <label class="sr-only" for="synth-seat">Model that writes the synthesis</label>
           <select id="synth-seat"></select>
         </span>

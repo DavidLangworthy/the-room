@@ -306,22 +306,22 @@ function afterStep(step) {
   // Money ran out: say which, where to fix it, and offer to try every failed answer again.
   const money = E.stepBudgetProblem(step);
   if (money) {
-    const again = isLatest(step) ? ` <button class="linkish retry-all" type="button" data-step="${E.esc(step.id)}">Try again</button>` : '';
-    const link = (href, text) => `<a class="notice-link" href="${href}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+    const many = failed.length > 1;
+    const again = isLatest(step) ? `<button class="btn-quiet sm retry-all" type="button" data-step="${E.esc(step.id)}">` +
+      `${many ? 'Try them all again' : 'Try again'}</button>` : '';
+    const link = (href, text) => `<a class="btn-quiet sm" href="${href}" target="_blank" rel="noopener noreferrer">${text}</a>`;
     const used = money.limit != null && money.spent != null ? ` ($${money.spent.toFixed(2)} of $${money.limit.toFixed(2)} used)` : '';
-    const lines = {
-      credits: `<b>Your OpenRouter credits have run out.</b> OpenRouter turned ${failed.length > 1 ? 'these requests' : 'this request'} ` +
-        `away before ${failed.length > 1 ? 'they' : 'it'} reached a model. Add credits there, then try again. ` +
-        `${link('https://openrouter.ai/settings/credits', 'Add credits at OpenRouter')}`,
-      key: `<b>This key has reached its spending limit${used}.</b> Connect again with a higher limit, or raise ` +
-        `the limit at OpenRouter, then try again. <button class="linkish budget-reconnect" type="button" ` +
-        `data-limit="${money.limit != null ? money.limit : ''}">Connect again with a higher limit</button> ` +
-        `${link('https://openrouter.ai/settings/keys', 'Raise it at OpenRouter')}`,
-      budget: `<b>A spending limit on your OpenRouter account stopped this step.</b> OpenRouter said: ` +
-        `“${E.esc(money.message)}” ${link('https://openrouter.ai/settings/keys', 'Open OpenRouter')}`,
-      busy: `<b>OpenRouter is still busy with your other requests.</b> Wait a few seconds, then try again.`,
-    };
-    notice(lines[money.kind] + again + ` ${diag}`, where);
+    const say = {
+      credits: [`<b>Your OpenRouter credits have run out.</b> OpenRouter turned ${many ? 'these requests' : 'this request'} ` +
+        `away before ${many ? 'they' : 'it'} reached a model. Add credits there, then try again.`,
+        link('https://openrouter.ai/settings/credits', 'Add credits at OpenRouter')],
+      key: [`<b>This key has reached its spending limit${used}.</b> Raise the limit, then try again.`,
+        `<button class="btn-quiet sm budget-reconnect" type="button" data-limit="${money.limit != null ? money.limit : ''}">Raise the limit</button>`],
+      budget: [`<b>A spending limit on your OpenRouter account stopped this step.</b> OpenRouter said: “${E.esc(money.message)}”`,
+        link('https://openrouter.ai/settings/keys', 'Open OpenRouter')],
+      busy: [`<b>OpenRouter is still busy with your other requests.</b> Wait a few seconds, then try again.`, ''],
+    }[money.kind];
+    notice(`<p>${say[0]}</p><div class="notice-acts">${say[1]}${again}${diag}</div>`, where);
     refreshKeyInfo();
     return;
   }
@@ -428,20 +428,14 @@ function paintEstimates(ch) {
     showEstimates();
   }, say ? 300 : 0);
 }
-const priceText = e => {
-  if (!e || !e.priced) return '';
-  const left = keyLeft();
-  return `${e.usd < 0.01 ? 'under $0.01' : 'about ' + money(e.usd)}${e.priced < e.models ? ' or more' : ''}` +
-    (left != null && e.usd > left ? (left === 0 ? ' — nothing left on this key' : ` — more than the $${left.toFixed(2)} left`) : '');
-};
+const priceText = e => (e && e.priced ? `${e.usd < 0.01 ? 'under $0.01' : 'about ' + money(e.usd)}${e.priced < e.models ? ' or more' : ''}` : '');
 function showEstimates() {
   paintKeyLeftLine();
   for (const [id, e] of Object.entries(estimateCache)) {
     const b = $(id);
-    const hint = b.querySelector('.step-hint');
-    if (hint) {
-      if (!hint.dataset.base) hint.dataset.base = hint.textContent;
-      hint.textContent = hint.dataset.base + (priceText(e) ? ' · ' + priceText(e) : '');
+    const cost = b.querySelector('.step-cost');
+    if (cost) {
+      cost.textContent = priceText(e);
     } else {
       // Send to the room and the closing word carry their price in their tooltip and label.
       if (!b.dataset.base) b.dataset.base = b.textContent;
@@ -1539,23 +1533,23 @@ function paintKeyInfo() {
   paintKeyLeftLine();
   $('open-key').title = keyLeftText();
 }
-/** The line on the next step bar; it warns when a step there may cost more than is left. */
+/** Above the next steps, only when it matters: the key is used up, or a step there may
+ *  cost more than is left. Otherwise what is left shows quietly in the cost line. */
 function paintKeyLeftLine() {
-  const line = $('key-left');
+  const box = $('key-left');
   const left = keyLeft();
-  const text = keyLeftText();
-  line.hidden = !text;
-  if (!text) return;
+  const empty = left != null && left < 0.005;
   const over = left != null && Object.values(estimateCache).some(e => e && e.priced && e.usd > left);
-  line.classList.toggle('low', over);
-  line.textContent = left === 0 ? `Nothing is left of this key's $${state.keyInfo.limit.toFixed(2)} limit. `
-    : over ? `Only $${left.toFixed(2)} left on this key: less than some of these steps may cost. ` : text + ' ';
-  if (over || left === 0) {
-    const b = el('button', 'linkish budget-reconnect', 'Connect again with a higher limit');
-    b.type = 'button';
-    b.dataset.limit = String(state.keyInfo.limit);
-    line.appendChild(b);
-  }
+  box.hidden = !(empty || over);
+  if (box.hidden) return;
+  const p = el('p');
+  p.append(el('b', null, empty ? 'Nothing is left on this key.' : `$${left.toFixed(2)} left on this key.`),
+    empty ? ` Its $${state.keyInfo.limit.toFixed(2)} limit is used up, so OpenRouter will turn steps away.`
+      : ' Some of these steps may cost more than that.');
+  const b = el('button', 'btn-quiet sm budget-reconnect', 'Raise the limit');
+  b.type = 'button';
+  b.dataset.limit = String(state.keyInfo.limit);
+  box.replaceChildren(p, b);
 }
 
 /* ----------------------------------------------------------------- key ---- */

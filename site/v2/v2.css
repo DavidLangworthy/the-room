@@ -42,23 +42,30 @@
 .next{margin-top:40px;padding:22px 22px 18px;background:var(--surface);border:1px solid var(--rule);
       border-radius:14px}
 .next-label{margin:0 0 14px;font-size:13px;color:var(--ink-2)}
-.next-row{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch}
+.next-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .step-b{appearance:none;font:inherit;font-size:14px;font-weight:600;color:var(--ink);text-align:left;
-        background:var(--paper);border:1px solid var(--rule);border-radius:12px;padding:10px 16px;
-        cursor:pointer;display:flex;flex-direction:column;gap:2px;min-width:150px;
+        background:var(--paper);border:1px solid var(--rule);border-radius:12px;padding:12px 16px;
+        cursor:pointer;display:flex;flex-direction:column;align-items:flex-start;gap:3px;width:100%;
         transition:border-color .16s,background .16s,box-shadow .16s}
-.step-b .step-hint{font-size:11.5px;font-weight:400;color:var(--ink-3)}
+.step-b .step-hint{font-size:12px;font-weight:400;line-height:1.4;color:var(--ink-3)}
+/* the price sits on the card's last line, level across the row */
+.step-b .step-cost{margin-top:auto;padding-top:10px;min-height:1.5em;font-family:var(--mono);
+        font-size:11px;font-weight:400;color:var(--ink-3)}
 .step-b:hover:not(:disabled){border-color:var(--ink-3)}
 .step-b:disabled{opacity:.38;cursor:default}
 /* the next step on the common path */
 .step-b.on{background:var(--ink);color:var(--paper);border-color:var(--ink);
            box-shadow:0 0 0 4px color-mix(in srgb,var(--brass) 22%,transparent)}
-.step-b.on .step-hint{color:color-mix(in srgb,var(--paper) 72%,transparent)}
-.synth-pick{display:flex;align-items:stretch;gap:0}
-.synth-pick .step-b{border-radius:12px 0 0 12px}
-.synth-pick select{font:inherit;font-size:13px;color:var(--ink);background:var(--paper);
-  border:1px solid var(--rule);border-left:0;border-radius:0 12px 12px 0;padding:0 12px;cursor:pointer}
-.synth-pick select:disabled{opacity:.5}
+.step-b.on .step-hint,.step-b.on .step-cost{color:color-mix(in srgb,var(--paper) 72%,transparent)}
+/* Synthesize carries its model picker in the card's bottom corner */
+.synth-pick{position:relative;display:flex}
+.synth-pick .step-b{flex:1}
+.synth-pick .step-cost{padding-right:96px}
+.synth-pick select{position:absolute;right:10px;bottom:9px;max-width:calc(100% - 20px);font:inherit;font-size:12px;
+  color:var(--ink);background:var(--surface);border:1px solid var(--rule);border-radius:999px;padding:3px 8px;cursor:pointer}
+.synth-pick .step-b.on ~ select{color:var(--paper);background:transparent;
+  border-color:color-mix(in srgb,var(--paper) 35%,transparent)}
+.synth-pick select:disabled{opacity:.5;cursor:default}
 .say{display:flex;gap:10px;align-items:flex-end;margin-top:16px}
 .say textarea{flex:1;min-height:48px}
 .say .btn-solid{white-space:nowrap}
@@ -124,11 +131,9 @@
 .instr-role{font-family:var(--mono);font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
 .instr-msg.role-assistant .instr-pre{background:var(--surface)}
 
+@media(max-width:720px){ .next-row{grid-template-columns:1fr} }
 @media(max-width:640px){
   .next{padding:16px 14px 14px}
-  .next-row{flex-direction:column}
-  .step-b{min-width:0;width:100%}
-  .synth-pick .step-b{flex:1}
   .say{flex-direction:column;align-items:stretch}
   .thread{padding-left:10px}
   /* four items do not fit one phone row once Preview is added: let them wrap */
@@ -142,7 +147,7 @@
   :root{--paper:#fff;--surface:#fff}
   body{background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .bar,#ask-view,#how-view,.run-actions,.next,.run-foot,.reply-form,.turn-acts,
-  .notice .diag,dialog,.stage-now,.instr-link{display:none!important}
+  .notice .diag,.notice-acts,dialog,.stage-now,.instr-link{display:none!important}
   #run-view{padding:0}
   .run-head{border-bottom:1px solid var(--rule)}
   #run-question{font-size:20pt}
@@ -258,9 +263,14 @@ body.history-open .hist-scrim{display:block;position:fixed;inset:0;z-index:19;
 }
 
 /* ------------------------------------------------------------- money ---- */
-.key-left{margin:-6px 0 14px;font-size:12.5px;color:var(--ink-3)}
-.key-left.low{color:var(--grok)}
-.key-left .linkish,.notice .budget-reconnect,.notice .retry-all{font-size:12.5px;color:var(--ink);
-  text-decoration:underline;text-underline-offset:3px;margin-left:4px}
-.notice .notice-link{color:var(--sol);margin-left:4px;white-space:nowrap}
-.notice .retry-all{font-weight:600}
+/* Shown above the next steps only when the key is used up or nearly so. */
+.key-left{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 16px;
+  margin:0 0 14px;padding:10px 12px 10px 14px;border-radius:10px;
+  background:color-mix(in srgb,var(--grok) 6%,var(--paper));border:1px solid color-mix(in srgb,var(--grok) 18%,var(--rule))}
+.key-left p{margin:0;font-size:13px;line-height:1.45;color:var(--ink-2);flex:1;min-width:min(240px,100%)}
+.key-left b{color:var(--ink);font-weight:600}
+/* A notice's words, then one row of what to do about it. */
+.notice p{margin:0}
+.notice-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:12px}
+.notice-acts a.btn-quiet{text-decoration:none}
+.notice-acts .diag{margin-left:4px}
