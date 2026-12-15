@@ -25,6 +25,9 @@ const state = {
   busy: false,
   defaults: {},         // saved default wording (C4 "save as my default"), by key
   pending: {},          // wording edited for the next step only (C4)
+  store: null,          // the history store (history.js); settings live there too
+  historyOk: false,     // false when this browser will not keep anything
+  private: false,       // the Private switch: new conversations are not saved (D11)
 };
 
 const NOTES = {
@@ -286,7 +289,7 @@ const fillAskPicker = () => {
  *  is the one Directed uses next time. */
 function rememberSynth(id) {
   state.synthPick = id;
-  try { localStorage.setItem(LS_SYNTH, id); } catch (_) {}
+  if (state.store) state.store.setSetting('synthesizer', id).catch(() => {});
   fillAskPicker();
 }
 
@@ -303,7 +306,7 @@ function hooks() {
   return {
     key: state.key,
     signal: state.controller.signal,
-    onStep: step => { drawStep(step); $('stage-now').textContent = (VERBS[step.kind] || step.name) + '…'; },
+    onStep: step => { drawStep(step); $('stage-now').textContent = (VERBS[step.kind] || step.name) + '…'; persist(state.conv); },
     onTurn: (step, turn) => drawTurn(step, turn),
     onDelta: (step, turn, chunk) => {
       const t = turnEls.get(turn.id);
@@ -311,7 +314,8 @@ function hooks() {
       t.body.textContent += chunk;
       if (step.kind !== 'synth') t.body.scrollIntoView({ block: 'nearest' });
     },
-    onTurnDone: (step, turn) => { paintTurn(step, turn); paintLedger(); },
+    // Saved after every completed answer: a closed tab loses at most what was in flight.
+    onTurnDone: (step, turn) => { paintTurn(step, turn); paintLedger(); persist(state.conv); },
   };
 }
 
@@ -349,6 +353,7 @@ async function barStep(spec) {
 
 function finishWork(stopped) {
   state.busy = false;
+  persist(state.conv);
   $('stop').disabled = true;
   $('stage-now').textContent = stopped ? 'stopped' : 'your move';
   paintLedger();
@@ -370,6 +375,11 @@ async function start() {
 
   const date = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   state.conv = E.newConversation({ question, team: state.team, date, mode: state.mode });
+  state.conv.title = H.titleFor(question);
+  // Started with Private on: kept in this tab only, until the user presses Save (D11).
+  if (state.private || !state.historyOk) state.conv.private = true;
+  closeHistory();
+  paintPrivate();
   showView('run');
   $('run-question').textContent = question;
   $('run-question').focus();      // hiding the ask view drops focus to <body> otherwise
@@ -519,13 +529,12 @@ function nextInstructions() {
   return out;
 }
 
-/** Keep the saved defaults. Returns false if this browser refused to store them. */
-function saveDefaults() {
-  try {
-    if (Object.keys(state.defaults).length) localStorage.setItem(LS_INSTR, JSON.stringify(state.defaults));
-    else localStorage.removeItem(LS_INSTR);
-    return true;
-  } catch (_) { return false; }
+/** Keep the saved defaults with the history's settings, so they travel with an export.
+ *  Resolves to false if this browser will not keep them. */
+async function saveDefaults() {
+  if (!state.historyOk || !state.store) return false;
+  try { await state.store.setSetting('instructions', state.defaults); return true; }
+  catch (_) { return false; }
 }
 
 function paintPending() {
@@ -594,7 +603,7 @@ function openInstrEdit() {
       reset.addEventListener('click', () => {
         delete state.pending[key];
         delete state.defaults[key];
-        problem.textContent = saveDefaults() ? '' : 'This browser would not store the change to your defaults.';
+        saveDefaults().then(ok => { problem.textContent = ok ? '' : 'This browser is not keeping your defaults.'; });
         paintPending();
         ta.value = E.BUILTIN[key];
         paint();
@@ -613,26 +622,26 @@ function openInstrEdit() {
   const menu = el('menu');
   const btn = (text, cls, fn) => { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', fn); return b; };
   menu.append(
-    btn('Reset all to original', 'btn-quiet', () => {
+    btn('Reset all to original', 'btn-quiet', async () => {
       state.pending = {}; state.defaults = {};
-      const ok = saveDefaults();
+      const ok = await saveDefaults();
       paintPending();
       openInstrEdit();
-      if (!ok) $('instr-body').querySelector('[role=alert]').textContent = 'This browser would not store the change to your defaults.';
+      if (!ok) $('instr-body').querySelector('[role=alert]').textContent = 'This browser is not keeping your defaults.';
     }),
     el('span', 'spacer'),
     btn('Cancel', 'btn-quiet', () => $('instr-dialog').close()),
-    btn('Save as my default', 'btn-quiet', () => {
+    btn('Save as my default', 'btn-quiet', async () => {
       const before = Object.assign({}, state.defaults);
       for (const [k, ta] of Object.entries(areas)) {
         if (ta.value === E.BUILTIN[k]) delete state.defaults[k]; else state.defaults[k] = ta.value;
       }
       // A default the browser would not keep must not look kept: say so, and leave the
       // edits as they were so nothing typed is lost.
-      if (!saveDefaults()) {
+      if (!(await saveDefaults())) {
         state.defaults = before;
-        problem.textContent = 'This browser would not save your defaults (storage is full or blocked). ' +
-          'Use for the next step still works.';
+        problem.textContent = 'This browser would not save your defaults (a private window, or storage ' +
+          'is full or blocked). Use for the next step still works.';
         return;
       }
       for (const k of Object.keys(areas)) delete state.pending[k];
@@ -723,6 +732,285 @@ function openInstrView(stepId, turnId) {
   $('instr-dialog').showModal();
 }
 
+/* -------------------------------------------------------------- history ----
+ * Every conversation is saved in this browser as it happens (D1), after each completed
+ * answer, unless it was started in private mode (D11). Nothing is ever uploaded: the
+ * page's policy lets it reach openrouter.ai and nothing else (D8).
+ */
+const H = History;
+
+/** Open the history database, and move settings that release 2 kept elsewhere into it. */
+async function initHistory() {
+  let backend = H.idbBackend();
+  try {
+    await backend.all('settings');
+    state.historyOk = true;
+  } catch (_) {
+    // A private window, or storage switched off: keep this tab's conversations in memory,
+    // and say plainly that nothing outlives the tab.
+    backend = H.memoryBackend();
+    state.historyOk = false;
+  }
+  state.store = H.makeStore(backend);
+  try {
+    const ins = await state.store.getSetting('instructions', null);
+    if (ins && typeof ins === 'object') {
+      state.defaults = {};
+      for (const [k, v] of Object.entries(ins)) if (KEY_INFO[k] && typeof v === 'string') state.defaults[k] = v;
+    } else if (Object.keys(state.defaults).length && state.historyOk) {
+      await state.store.setSetting('instructions', state.defaults);
+      try { localStorage.removeItem(LS_INSTR); } catch (_) {}
+    }
+    const s = await state.store.getSetting('synthesizer', null);
+    if (E.SEAT[s]) state.synthPick = s;
+    else if (state.synthPick && state.historyOk) {
+      await state.store.setSetting('synthesizer', state.synthPick);
+      try { localStorage.removeItem(LS_SYNTH); } catch (_) {}
+    }
+    state.private = (await state.store.getSetting('private', false)) === true;
+  } catch (_) { /* settings stay as loaded */ }
+  fillAskPicker();
+  $('private').checked = state.private;
+  $('private').disabled = !state.historyOk;
+  $('hist-where').textContent = state.historyOk
+    ? 'Saved in this browser only, and never uploaded. Private keeps a conversation out of history.'
+    : 'This browser is not keeping history (a private window, or storage is switched off). ' +
+      'Export keeps a copy.';
+  await renderHistory();
+}
+
+/** Save the open conversation as it is now. Writes are queued so they land in order. */
+let saving = Promise.resolve();
+function persist(conv) {
+  if (!conv || conv.private || !state.historyOk || !state.store) return saving;
+  const firstSave = !conv.rev;
+  saving = saving.then(() => state.store.write(conv)).then(() => {
+    if (firstSave) renderHistory();
+  }).catch(() => {
+    if (!persist.warned) {
+      persist.warned = true;
+      notice('<b>This conversation could not be saved in this browser.</b> Storage may be full. ' +
+        'Export keeps a copy.');
+    }
+  });
+  return saving;
+}
+
+async function renderHistory() {
+  const ul = $('hist-list');
+  const items = state.store ? await state.store.list() : [];
+  ul.textContent = '';
+  if (!items.length) {
+    ul.appendChild(el('li', 'hist-empty', state.historyOk ? 'Your conversations will be listed here.' : ''));
+  }
+  for (const it of items) {
+    const li = el('li', 'hist-item');
+    const open = el('button', 'hist-open');
+    open.type = 'button';
+    open.append(el('span', 'hist-title', it.title || 'Untitled'),
+      el('span', 'hist-when', new Date(it.updated).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) +
+        (it.mode === 'directed' ? ' · Directed' : '')));
+    if (state.conv && state.conv.id === it.id) open.setAttribute('aria-current', 'true');
+    open.addEventListener('click', () => openConversation(it.id));
+    const acts = el('span', 'hist-acts');
+    const rename = el('button', 'linkish', 'Rename');
+    rename.type = 'button';
+    rename.setAttribute('aria-label', `Rename “${it.title}”`);
+    rename.addEventListener('click', () => renameItem(li, it));
+    const del = el('button', 'linkish', 'Delete');
+    del.type = 'button';
+    del.setAttribute('aria-label', `Delete “${it.title}”`);
+    del.addEventListener('click', () => deleteConversation(it));
+    acts.append(rename, del);
+    li.append(open, acts);
+    ul.appendChild(li);
+  }
+  $('hist-export').disabled = !items.length;
+  $('hist-clear').disabled = !items.length;
+}
+
+function renameItem(li, it) {
+  const input = el('input', 'hist-rename');
+  input.type = 'text';
+  input.value = it.title || '';
+  input.maxLength = 120;
+  input.setAttribute('aria-label', 'New name');
+  li.textContent = '';
+  li.appendChild(input);
+  input.focus(); input.select();
+  let done = false;
+  const finish = async keep => {
+    if (done) return;
+    done = true;
+    const title = input.value.replace(/\s+/g, ' ').trim();
+    if (keep && title && title !== it.title) {
+      const conv = state.conv && state.conv.id === it.id ? state.conv : await state.store.read(it.id);
+      if (conv) { conv.title = title.slice(0, 120); await persist(conv); }
+    }
+    renderHistory();
+  };
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  });
+  input.addEventListener('blur', () => finish(true));
+}
+
+async function deleteConversation(it) {
+  if (state.busy && state.conv && state.conv.id === it.id) return;
+  if (!confirm(`Delete “${it.title}”? It is removed from this browser and cannot be brought back.`)) return;
+  await saving;
+  await state.store.remove(it.id);
+  if (state.conv && state.conv.id === it.id) {
+    state.conv = null;
+    showView('ask');
+  }
+  renderHistory();
+}
+
+async function deleteAll() {
+  if (state.busy) return;
+  if (!confirm('Delete every saved conversation from this browser? This cannot be undone. ' +
+    'Export first if you want a copy.')) return;
+  await saving;
+  await state.store.removeAll();
+  if (state.conv && !state.conv.private) { state.conv = null; showView('ask'); }
+  renderHistory();
+}
+
+/** Reopen a saved conversation exactly as it ran (D3), ready to continue (D4). */
+async function openConversation(id) {
+  if (state.busy) return;
+  await saving;
+  const raw = await state.store.read(id);
+  // Even our own database goes through the same checks as an imported file: it also
+  // turns an answer that was still arriving when the page closed into an interruption.
+  const conv = raw && H.sanitizeConversation(raw, E);
+  if (!conv) { alert('This conversation could not be opened.'); return; }
+  state.conv = conv;
+  state.pending = {};
+  paintPending();
+  closeHistory();
+  showView('run');
+  $('run-question').textContent = conv.question;
+  $('say').value = '';
+  drawAll(conv);
+  modelChanges(conv);
+  fillSynthPicker();
+  if (conv.steps.length) paintLedger(); else $('ledger').hidden = true;
+  $('stage-now').textContent = 'reopened';
+  paintNext();
+  setKeepable();
+  paintPrivate();
+  if (JSON.stringify(raw.steps) !== JSON.stringify(conv.steps)) persist(conv);   // record the interruption
+  renderHistory();
+}
+
+/** D5: if a seat's model has changed since this conversation, say so before it continues. */
+function modelChanges(conv) {
+  const lines = [];
+  for (const id of conv.team) {
+    const used = [...new Set(conv.steps.flatMap(s => s.turns.filter(t => t.seat === id).map(t => t.model)))];
+    const now = E.SEAT[id].model;
+    const old = used.filter(m => m !== now);
+    if (old.length) {
+      lines.push(`${E.esc(E.SEAT[id].short)}'s seat was ${old.map(m => `<code>${E.esc(m)}</code>`).join(' and ')} ` +
+        `and is now <code>${E.esc(now)}</code>`);
+    }
+  }
+  if (!lines.length) return;
+  const d = el('div', 'notice');
+  d.innerHTML = `<b>Since this conversation began, the room has changed.</b> ${lines.join('; ')}. ` +
+    'Earlier answers keep the name of the model that wrote them; anything you ask now is answered by ' +
+    'the current model, which is given the earlier answers as its own.';
+  $('steps').prepend(d);
+}
+
+/** The private mark on a conversation, and its Save button (D11). */
+function paintPrivate() {
+  const c = state.conv;
+  const on = !!(c && c.private);
+  $('private-badge').hidden = !on;
+  $('save-private').hidden = !on || !state.historyOk;
+}
+
+function setPrivate(on) {
+  state.private = on;
+  if (state.store) state.store.setSetting('private', on).catch(() => {});
+}
+
+function cssText() {
+  let css = '';
+  for (const sheet of document.styleSheets) {
+    try { for (const rule of sheet.cssRules) css += rule.cssText + '\n'; }
+    catch (_) { /* a stylesheet we cannot read is one we did not ship */ }
+  }
+  return css;
+}
+
+/** One conversation as a zip: the transcript as a script-free page, as text, and the
+ *  data file that Import reads (D7). */
+function exportOne() {
+  const zip = H.exportZip([state.conv], E, cssText());
+  saveFile(zip, 'application/zip', `room-of-models-${H.slugOf(state.conv.question)}.zip`);
+}
+
+/** The whole history, with the saved settings. The OpenRouter key is never in it. */
+async function exportAll() {
+  await saving;
+  const convs = [];
+  for (const it of await state.store.list()) {
+    const c = await state.store.read(it.id);
+    if (c) convs.push(c);
+  }
+  const zip = H.exportZip(convs, E, cssText(), { instructions: state.defaults, synthesizer: state.synthPick });
+  saveFile(zip, 'application/zip', `room-of-models-history-${new Date().toISOString().slice(0, 10)}.zip`);
+}
+
+async function importFile(file) {
+  const say = msg => { $('hist-msg').textContent = msg; };
+  if (!file) return;
+  if (file.size > 64 * 1024 * 1024) { say('That file is too large to be a Room of Models export.'); return; }
+  let got;
+  try {
+    got = await H.importZip(new Uint8Array(await file.arrayBuffer()), E);
+  } catch (e) {
+    say(e.message || 'That file could not be read.');
+    return;
+  }
+  let added = 0, kept = 0;
+  for (const conv of got.conversations) {
+    const mine = await state.store.read(conv.id);
+    // The newer copy wins; an older or equal copy of one already here is left alone.
+    if (mine && (mine.rev || 0) >= (conv.rev || 0)) { kept++; continue; }
+    await state.store.write(conv);
+    added++;
+  }
+  if (got.settings) {
+    if (got.settings.instructions && !Object.keys(state.defaults).length && Object.keys(got.settings.instructions).length) {
+      state.defaults = got.settings.instructions;
+      await saveDefaults();
+    }
+    if (got.settings.synthesizer && !state.synthPick) rememberSynth(got.settings.synthesizer);
+  }
+  const bits = [`Imported ${added} conversation${added === 1 ? '' : 's'}.`];
+  if (kept) bits.push(`${kept} ${kept === 1 ? 'was' : 'were'} already here.`);
+  if (got.refused) bits.push(`${got.refused} could not be read and ${got.refused === 1 ? 'was' : 'were'} skipped.`);
+  say(bits.join(' '));
+  renderHistory();
+}
+
+function openHistory() {
+  document.body.classList.add('history-open');
+  $('open-history').setAttribute('aria-expanded', 'true');
+  $('hist-close').focus();
+}
+function closeHistory() {
+  if (!document.body.classList.contains('history-open')) return;
+  document.body.classList.remove('history-open');
+  $('open-history').setAttribute('aria-expanded', 'false');
+}
+
 /* ---------------------------------------------------------- diagnostics --- */
 /**
  * A report for a failing seat, built here in the page. It carries no API key and
@@ -785,15 +1073,6 @@ function saveFile(text, type, name) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-function download() {
-  let css = '';
-  for (const sheet of document.styleSheets) {
-    try { for (const rule of sheet.cssRules) css += rule.cssText + '\n'; }
-    catch (_) { /* a stylesheet we cannot read is one we did not ship */ }
-  }
-  const slug = state.conv.question.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48);
-  saveFile(E.transcriptHtml(state.conv, css), 'text/html;charset=utf-8', `room-of-models-${slug || 'run'}.html`);
-}
 
 /** Save as PDF is the browser's own print dialog; the print stylesheet in v2.css
  *  leaves the conversation and drops every control. No PDF library. */
@@ -841,6 +1120,34 @@ function showView(name) {
 }
 
 /* -------------------------------------------------------------- wiring ---- */
+function wireHistory() {
+  $('open-history').addEventListener('click', () =>
+    (document.body.classList.contains('history-open') ? closeHistory() : openHistory()));
+  $('hist-close').addEventListener('click', closeHistory);
+  $('hist-scrim').addEventListener('click', closeHistory);
+  addEventListener('keydown', e => { if (e.key === 'Escape') closeHistory(); });
+  $('hist-new').addEventListener('click', () => {
+    if (state.controller && state.busy) return;
+    state.pending = {};
+    paintPending();
+    closeHistory();
+    showView('ask');
+    $('question').focus();
+  });
+  $('private').addEventListener('change', () => setPrivate($('private').checked));
+  $('save-private').addEventListener('click', async () => {
+    if (!state.conv) return;
+    delete state.conv.private;
+    paintPrivate();
+    await persist(state.conv);
+    renderHistory();
+  });
+  $('hist-export').addEventListener('click', exportAll);
+  $('hist-import').addEventListener('click', () => $('hist-file').click());
+  $('hist-file').addEventListener('change', () => { importFile($('hist-file').files[0]); $('hist-file').value = ''; });
+  $('hist-clear').addEventListener('click', deleteAll);
+}
+
 function buildTeam() {
   const box = $('team');
   box.textContent = '';
@@ -902,6 +1209,8 @@ function init() {
   buildTeam();
   wireModes();
   fillAskPicker();
+  wireHistory();
+  initHistory();
   $('synth-ask').addEventListener('change', () => rememberSynth($('synth-ask').value));
 
   $('run').addEventListener('click', start);
@@ -930,7 +1239,7 @@ function init() {
 
   $('open-key').addEventListener('click', () => openKey());
   $('open-privacy').addEventListener('click', () => $('privacy-dialog').showModal());
-  document.querySelectorAll('[data-download]').forEach(b => b.addEventListener('click', download));
+  document.querySelectorAll('[data-download]').forEach(b => b.addEventListener('click', exportOne));
   document.querySelectorAll('[data-pdf]').forEach(b => b.addEventListener('click', savePdf));
 
   // Notices are created mid-run, so their buttons are handled by delegation.

@@ -162,3 +162,41 @@ came out of the review and now govern every wording the user can change:
   their fields and announced, long blocks are keyboard-scrollable (F17, F18); step headers
   wrap on a phone (F19); the hint names Closing word (F22); and the tests that missed these
   now cover them (F14–F16).
+
+## Release 3: history (requirements D1–D11)
+
+- **Where.** One IndexedDB database (`room-of-models`) with two stores: conversations and
+  settings. The settings store holds the saved instruction defaults, the chosen synthesizer and
+  the Private switch; release 2 kept the first two in `localStorage`, and they are moved over
+  (then removed there) the first time the page opens. The OpenRouter key and the seated team
+  stay in `localStorage`, shared with version 1, and the key never enters an export.
+- **When.** After each step starts, after every completed answer, and when a step ends. Writes
+  are queued so they land in order. A closed tab loses at most the answer in flight, which
+  reopens as "interrupted" and counts as a failure (A7).
+- **Reopening (D3, D4).** A saved conversation goes through the same checks as an imported
+  file before it is drawn, then continues with any step, exactly as a live one. Tested in the
+  browser: after a reload, a revise sent Claude its full history rebuilt from the database.
+- **The list (D2, D6).** Newest first, titled from the first 60 characters of the question, no
+  model call spent on naming. Rename in place; Delete asks first and says it cannot be undone;
+  Delete all likewise. A deleted conversation leaves a marker of id, revision and time only.
+- **Private (D11).** A switch in the panel, remembered. A conversation started with it on is
+  marked private, never written, and has a "Save it to history" control. If the browser keeps
+  nothing (a private window), every conversation behaves as private and the panel says so.
+- **Export and import (D7, D10).** Export is a zip built in the page: per conversation the
+  transcript as a script-free page, the same as text, and `conversation.json`; Export all adds
+  `settings.json`. Import reads only the data files, rebuilds each conversation field by field
+  and refuses one it cannot rebuild whole. Where a conversation is already here, the copy with
+  the higher revision wins. Imported defaults are adopted only if none are set here.
+- **Model changes (D5).** Reopening a conversation whose seat now holds a different model says
+  so at the top; each turn keeps the model that wrote it.
+- **Wording (D9).** The ask page now says conversations are kept in this browser and nowhere
+  else ("Everything happens in this tab" stopped being true). "Where your data goes" has a fourth
+  claim: history stays in this browser, never uploaded, does not follow you to other devices,
+  and anyone using this browser profile can open it.
+- **Layout.** The panel is on the left and always visible at 1280px and wider; narrower, it is a
+  drawer opened from History in the header. The run header's Download became Export (a zip that
+  includes the same HTML file).
+- **Saving is on by default** (open decision, built to the recommendation), with one line in
+  the panel saying where history is kept and that Private keeps one out.
+- **The address.** v2 already redirects the default Azure hostname to roomofmodels.site, so
+  history has one home. The `www` name still needs an Azure change (not made: David's call).
