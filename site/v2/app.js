@@ -76,7 +76,7 @@ function drawStep(step) {
     const said = saidEl(`You, to ${E.SEAT[step.seat].short} alone`, step.text);
     if (E.editedKeys(step).length) said.firstChild.appendChild(el('span', 'edited', 'edited instructions'));
     box.appendChild(said);
-    stepEls.set(step.id, { root: box, turns: box });
+    stepEls.set(step.id, { root: box, turns: box, said });
     return;
   }
   if (step.kind === 'synth') {
@@ -99,10 +99,11 @@ function drawStep(step) {
               el('h3', 'round-name', step.name), ...stepMarks(step), el('span', 'round-rule'));
   sec.appendChild(head);
   if (step.note) sec.appendChild(el('p', 'round-note', step.note));
-  if (step.kind === 'room') sec.appendChild(saidEl('You, to the whole room', step.text));
+  const said = step.kind === 'room' ? saidEl('You, to the whole room', step.text) : null;
+  if (said) sec.appendChild(said);
   if (step.userNote) sec.appendChild(saidEl('Your note for this step', step.userNote));
   $('steps').appendChild(sec);
-  stepEls.set(step.id, { root: sec, turns: sec });
+  stepEls.set(step.id, { root: sec, turns: sec, said });
 }
 
 /** The quiet controls on a step header: an "edited instructions" mark when the wording
@@ -198,6 +199,13 @@ function notice(html, parent) {
 }
 
 function afterStep(step) {
+  // A message no model received is marked on the page, as in the download: it is kept to
+  // be read, but it is not part of the conversation the models see.
+  const host = stepEls.get(step.id);
+  if (host && host.said && !step.turns.some(t => t.pending) && !E.received(step)) {
+    host.said.classList.add('unreceived');
+    host.said.firstChild.appendChild(document.createTextNode(step.kind === 'room' ? ' — not received by any model' : ' — not received'));
+  }
   if (step.stopped) return;
   const failed = step.turns.filter(t => !t.ok);
   const ok = step.turns.length - failed.length;
@@ -205,7 +213,10 @@ function afterStep(step) {
   const where = stepEls.get(step.id).root;
   const names = failed.map(t => E.esc(E.SEAT[t.seat].short));
   const diag = '<button class="linkish diag" type="button">Copy diagnostics</button>';
-  if (step.kind === 'synth' || step.kind === 'reply') {
+  if ((step.kind === 'reply' || step.kind === 'room') && !E.received(step)) {
+    notice(`<b>No model received this message.</b> It is not part of the conversation; your words are ` +
+      `still in the box to send again. ${diag}`, where);
+  } else if (step.kind === 'synth' || step.kind === 'reply') {
     notice(`<b>${names[0]} did not answer.</b> You can try the step again. ${diag}`, where);
   } else if (ok > 0) {
     notice(`<b>${names.join(' and ')} ${names.length > 1 ? 'were' : 'was'} unavailable for this step.</b> ` +
@@ -334,7 +345,6 @@ async function doStep(spec) {
   let step;
   try {
     step = await E.runStep(state.conv, spec, hooks());
-    if (!answered(step)) givePendingBack(edits);
     afterStep(step);
   } finally {
     finishWork(step && step.stopped);
@@ -342,8 +352,8 @@ async function doStep(spec) {
   return step;
 }
 
-/** True if any model answered this step. If none did, nothing the user gave it is used
- *  up: the note and the edits go back where they were, ready to send again. */
+/** True if any model answered this step. If none did, the note stays in the box to send
+ *  again; edits for the next step were used by this attempt (C4: that step alone). */
 const answered = step => !!step && step.turns.some(t => t.ok);
 
 /** Take the edits for the next step, leaving none pending. */
@@ -353,10 +363,7 @@ function takePending() {
   paintPending();
   return out;
 }
-function givePendingBack(edits) {
-  state.pending = Object.assign({}, edits, state.pending);
-  paintPending();
-}
+
 
 /** A step from the next step bar. Text waiting in the box goes with it as a note (C9).
  *  The box is cleared once a model has answered; if none did, the note stays to resend. */
@@ -425,10 +432,9 @@ async function start() {
       drawStep(step);
       $('stage-now').textContent = (VERBS[step.kind] || step.name) + '…';
     };
-    // Directed is one action: the edits for the next step go with the whole run, over the
-    // saved defaults, and are cleared as it starts.
+    // Saved defaults go with every round; an edit for the next step goes with the first
+    // round that sends that wording (runDirected), and is cleared as the run starts.
     const edits = takePending();
-    const instructions = Object.assign(nextDefaults(), edits);
     outcome = await E.runDirected(state.conv, h, $('synth-ask').value, kind => {
       if (prev) { afterStep(prev); prev = null; }
       if (kind === 'short') {
@@ -437,8 +443,8 @@ async function start() {
       } else if (kind === 'failed') {
         notice('<b>The room stopped here</b> rather than synthesizing nothing.');
       }
-    }, instructions);
-    if (!state.conv.steps.some(answered)) givePendingBack(edits);
+    }, nextDefaults(), edits);
+
     if (prev) afterStep(prev);
   } finally {
     finishWork(outcome === 'stopped');
@@ -579,11 +585,12 @@ function openInstrEdit() {
   const problem = el('p', 'instr-warn');
   problem.setAttribute('role', 'alert');
   const areas = {};
+  const shownAt = {};
   for (const [title, keys, open] of GROUPS) {
     const det = el('details', 'instr-group');
     // A group holding any wording other than the built-in text opens, and says how many,
     // so no edit or default is ever hidden in a closed group when the panel is saved.
-    const changed = keys.filter(k => (state.pending[k] ?? state.defaults[k] ?? E.BUILTIN[k]) !== E.BUILTIN[k]).length;
+    const changed = keys.filter(k => k in state.pending || k in state.defaults).length;
     det.open = open || changed > 0;
     det.appendChild(el('summary', null, title + (changed ? ` (${changed} changed)` : '')));
     if (title.startsWith('Standing')) {
@@ -602,6 +609,7 @@ function openInstrEdit() {
       ta.id = id;
       ta.rows = key === 'blind' || key === 'room' || key === 'synthesis' ? 7 : 4;
       ta.value = state.pending[key] ?? state.defaults[key] ?? E.BUILTIN[key];
+      shownAt[key] = ta.value;
       const holders = E.placeholdersOf(E.BUILTIN[key]);
       const hint = el('p', 'instr-hint', holders.length ? 'Filled in for you: ' + holders.map(h => `{${h}}`).join(', ') : '');
       hint.id = id + '-hint';
@@ -654,7 +662,10 @@ function openInstrEdit() {
     btn('Cancel', 'btn-quiet', () => $('instr-dialog').close()),
     btn('Save as my default', 'btn-quiet', async () => {
       const before = Object.assign({}, state.defaults);
+      // Only wordings touched in this panel, or waiting for the next step, become defaults:
+      // a saved default the user did not touch here is never changed by saving another.
       for (const [k, ta] of Object.entries(areas)) {
+        if (ta.value === shownAt[k] && !(k in state.pending)) continue;
         if (ta.value === E.BUILTIN[k]) delete state.defaults[k]; else state.defaults[k] = ta.value;
       }
       // A default the browser would not keep must not look kept: say so, and leave the
@@ -705,11 +716,12 @@ function openInstrView(stepId, turnId) {
   const h = el('h3', null, step.kind === 'reply' ? `What ${E.SEAT[step.seat].short} was sent` : `What was sent — ${step.name}`);
   h.id = 'instr-title';
   body.append(h);
-  body.appendChild(el('p', 'dlg-note', (edited.length
-    ? 'This step was sent with edited instructions. The edited wording is marked.'
-    : 'This step was sent with the built-in instructions.') +
-    (step.turns.length && !step.turns.some(t => t.ok || t.pending)
-      ? ' No model answered it, so it is not part of the conversation the others read.' : '')));
+  const noAnswer = step.turns.length && !step.turns.some(t => t.ok || t.pending || (t.text || '').trim());
+  body.appendChild(el('p', 'dlg-note', noAnswer
+    ? `No answer came back for this step, so it may not have reached OpenRouter. This is what was ` +
+      `prepared for it${edited.length ? ', with edited instructions (marked)' : ''}. It is not part of the conversation the models see.`
+    : edited.length ? 'This step was sent with edited instructions. The edited wording is marked.'
+    : 'This step was sent with the built-in instructions.'));
   const det = el('details', 'instr-group');
   det.appendChild(el('summary', null, 'The wording it used'));
   const keys = Object.keys(step.sent || {});
@@ -1261,7 +1273,7 @@ function init() {
 
   $('do-review').addEventListener('click', () => barStep({ kind: 'review', note: reviewNote() }));
   $('do-exchange').addEventListener('click', () =>
-    barStep({ kind: 'review', instruction: 'exchange', name: 'Closing word', note: reviewNote('exchange') }));
+    barStep({ kind: 'review', instruction: 'exchange', revealedOnly: true, name: 'Closing word', note: reviewNote('exchange') }));
   $('do-revise').addEventListener('click', () => barStep({ kind: 'revise', note: NOTES.revise }));
   $('do-synth').addEventListener('click', () => barStep({ kind: 'synth', seat: $('synth-seat').value }));
   $('open-instr').addEventListener('click', openInstrEdit);
@@ -1310,6 +1322,7 @@ function init() {
   $('how-start').addEventListener('click', () => { showView('ask'); $('question').focus(); });
 
   $('clear-key').addEventListener('click', () => {
+    state.badStoredKey = false;
     state.key = '';
     state.remembered = false;
     try { localStorage.removeItem(LS_KEY); } catch (_) {}
@@ -1332,6 +1345,7 @@ function init() {
       return;                                  // never store a key that cannot be sent
     }
     if (v === 'save') {
+      state.badStoredKey = false;
       state.key = $('key').value.trim();
       state.remembered = $('remember').checked;
       try {

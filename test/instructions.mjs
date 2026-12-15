@@ -135,6 +135,7 @@ await test('The download marks edited steps and shows notes, escaped', async () 
   const html = E.transcriptHtml(conv, '');
   check(html.includes('edited instructions'), 'no edited mark');
   check(html.includes('Your note for this step') && !html.includes('<img'), 'the note is missing or unescaped');
+  check(html.includes('&lt;img src=x onerror=alert(1)&gt;'), 'the note body is missing from the download');
 });
 
 /* --- added after the cross-vendor review of release 2 ---------------------------- */
@@ -181,12 +182,13 @@ await test('The user\'s own words are always sent, whatever the wording around t
   for (const c of stub.calls.slice(n)) check(last(c).endsWith('\n\nOne more instruction: MY-NOTE'), `note lost: ${last(c).slice(-60)}`);
 });
 
-await test('Directed is one action: edits for the next step go with the whole run; saved defaults with every round (R2, F16)', async () => {
+await test('Directed: an edit for the next step goes to the first round that sends it; saved defaults to every round (F4, R2, F16)', async () => {
   const { stub, conv } = room();
   const saved = { critique: 'SAVED-C {other answers}', reconsider: 'SAVED-R {other answers}', exchange: 'SAVED-E {other answers}' };
-  await E.runDirected(conv, { key: 'k' }, 'sol', () => {}, Object.assign({}, saved, { room: 'EDIT {date}' }));
+  await E.runDirected(conv, { key: 'k' }, 'sol', () => {}, saved, { room: 'EDIT {date}' });
   const sys = i => stub.calls[i].body.messages[0].content;
-  check([5, 10, 15].every(i => sys(i) === `EDIT ${fixture.date}`), 'a round lost the edit');
+  check([5, 6, 7, 8, 9].every(i => sys(i) === `EDIT ${fixture.date}`), 'Critique did not get the edit');
+  check([10, 15].every(i => sys(i).startsWith('You are ')), 'a later round reused an edit meant for one step');
   check(stub.calls.slice(5, 10).every(c => last(c).startsWith('SAVED-C --- ')), 'Critique lost its saved wording');
   check(stub.calls.slice(10, 15).every(c => last(c).startsWith('SAVED-R --- ')), 'Reconsider lost its saved wording');
   check(stub.calls.slice(15, 20).every(c => last(c).startsWith('SAVED-E --- ')), 'Exchange lost its saved wording');
@@ -195,6 +197,18 @@ await test('Directed is one action: edits for the next step go with the whole ru
   await E.runDirected(b.conv, { key: 'k' }, 'sol', () => {}, { critique: 'Consider it afresh.' });
   check(b.stub.calls.slice(10, 15).every(c => last(c).startsWith('Here is how everyone responded')), 'Directed stalled on first sight');
 });
+await test('A first-sight Revise whose wording drops {other answers} still shows them and reveals the room properly (F14)', async () => {
+  const script = c => (c.model.startsWith('openai/') && c.perModel === 2) ? { status: 502 } : defaultScript(c);
+  const { stub, conv, step } = room(script, ['opus', 'sol']);
+  await step({ kind: 'ask' });
+  await step({ kind: 'review' });                    // GPT fails: its Revise is a first sight
+  const n = stub.calls.length;
+  await step({ kind: 'revise', instructions: { 'revise, first sight': 'Rewrite it.' } });
+  const gpt = stub.calls.slice(n).find(c => c.model.startsWith('openai/'));
+  check(gpt.body.messages[0].content.includes('one of several AI models'), 'GPT saw answers under the blind prompt');
+  check(last(gpt).startsWith('Rewrite it.\n\n--- Claude (Anthropic) said ---'), JSON.stringify(last(gpt).slice(0, 80)));
+});
+
 await test('Closing word is offered once a model has seen the room, and only such models take part (F11)', async () => {
   const script = c => (c.model.startsWith('openai/') && c.perModel === 2) ? { status: 502 } : defaultScript(c);
   const { stub, conv, step } = room(script, ['opus', 'sol', 'gemini']);
@@ -204,17 +218,27 @@ await test('Closing word is offered once a model has seen the room, and only suc
   await step({ kind: 'room', text: 'one more thing' });
   check(E.choices(conv).closing, 'closing word not offered once models have seen the room');
   const n = stub.calls.length;
-  await step({ kind: 'review', instruction: 'exchange', name: 'Closing word' });
+  await step({ kind: 'review', instruction: 'exchange', revealedOnly: true, name: 'Closing word' });
   const calls = stub.calls.slice(n);
   check(calls.length === 2 && calls.every(c => last(c).startsWith('Here is the last round:')),
     `closing word went to ${calls.map(c => c.model).join(', ')}`);
+});
+
+await test('Directed\'s Exchange round still includes a model that is catching up, as v1 does (finding 6)', async () => {
+  const script = c => (c.model.startsWith('google/') && (c.perModel === 2 || c.perModel === 3)) ? { status: 502 } : defaultScript(c);
+  const { stub, conv } = room(script);
+  await E.runDirected(conv, { key: 'k' }, 'sol');
+  const exchange = conv.steps.find(s => s.name === 'Exchange');
+  check(exchange.turns.some(t => t.seat === 'gemini'), 'Gemini was left out of Exchange');
+  check(stub.calls.length === 21, `${stub.calls.length} requests, v1 makes 21`);
 });
 
 await test('A note is always its own paragraph; a synthesis always carries the question and the conversation (N1, N5)', async () => {
   const { stub, conv, step } = room();
   await step({ kind: 'ask' });
   await step({ kind: 'review', userNote: 'NOTE-BODY', instructions: { critique: 'Reassess. {other answers}', note: '{note}' } });
-  check(last(stub.calls.at(-1)).endsWith('\n\nNOTE-BODY'), 'the note ran into the instruction');
+  check(last(stub.calls.at(-1)).endsWith('\n\nA note from the person who asked the question, for this step only: NOTE-BODY'),
+    'a bare {note} lost its label, or ran into the instruction');
   await step({ kind: 'synth', seat: 'sol', instructions: { synthesis: 'Read it all.' } });
   const s = last(stub.calls.at(-1));
   check(s.startsWith('Read it all.') && s.includes(`The question was: ${fixture.question}`) &&
@@ -232,6 +256,9 @@ await test('The download marks exactly the edited steps, replies and failed synt
   check((html.match(/class="edited"/g) || []).length === 2, `${(html.match(/class="edited"/g) || []).length} edited marks, expected 2`);
   check(html.includes('You, to Grok alone <span class="edited">'), 'the edited reply is not marked');
   check(html.includes('Check &lt;the&gt; totals'), 'the failed synthesis lost its note, or it is unescaped');
+  const synthBox = html.slice(html.lastIndexOf('<div class="synth">'));
+  check(synthBox.includes('<span class="edited">'), 'the failed synthesis is not the step marked edited');
+  check(html.includes('<h3 class="round-name">Ask</h3><span class="round-rule">'), 'the unedited Ask header is marked edited');
 });
 
 console.log(results.join('\n'));
