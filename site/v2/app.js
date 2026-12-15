@@ -1,0 +1,639 @@
+/* Room of Models, version 2 — the page.
+ *
+ * This file draws the conversation record and asks the engine (engine.js) to run steps.
+ * It never decides what a model is sent; the engine works that out from the record.
+ * Every piece of text a model or the user wrote reaches the page through Engine.fmt
+ * (which escapes it) or through textContent.
+ */
+'use strict';
+
+const E = Engine;
+const LS_KEY = 'clock.openrouter.key';
+const LS_TEAM = 'clock.team';
+const LS_SYNTH = 'clock.synthesizer';
+
+const $ = id => document.getElementById(id);
+const state = {
+  key: '',
+  remembered: false,
+  mode: 'converse',
+  team: E.SEATS.map(s => s.id),
+  synthPick: null,      // the user's choice of synthesizer, remembered in this browser
+  conv: null,
+  controller: null,
+  busy: false,
+};
+
+const NOTES = {
+  ask: E.DIRECTED[0].note,
+  critique: E.DIRECTED[1].note,
+  reconsider: E.DIRECTED[2].note,
+  exchange: E.DIRECTED[3].note,
+  revise: 'Each model reads what the others have said since it last looked and rewrites its own ' +
+          'answer. The earlier answers stay where they are.',
+  room: 'Every model answered your message alone. None of them sees another\'s reply until the ' +
+        'next cross review or revise.',
+};
+
+const VERBS = {
+  ask: 'Asking the room', review: 'Comparing perspectives', revise: 'Revising',
+  room: 'Asking the room', reply: 'Waiting for a reply', synth: 'Building the synthesis',
+};
+
+/* ------------------------------------------------------------ drawing ---- */
+const stepEls = new Map();   // step id -> { root, turns }
+const turnEls = new Map();   // turn id -> { root, body, meta, acts, thread }
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+/** A message the user typed, shown as said to someone. Plain text, never markup. */
+function saidEl(who, text) {
+  const d = el('div', 'said');
+  d.append(el('span', 'said-who', who), el('div', 'said-body', text));
+  return d;
+}
+
+function roomNumber(step) {
+  return state.conv.steps.filter(s => s.kind !== 'reply' && s.kind !== 'synth')
+    .findIndex(s => s.id === step.id) + 1;
+}
+
+function drawStep(step) {
+  if (step.kind === 'reply') {
+    const host = turnEls.get(step.parent);
+    const box = host ? host.thread : $('steps');
+    box.appendChild(saidEl(`You, to ${E.SEAT[step.seat].short} alone`, step.text));
+    stepEls.set(step.id, { root: box, turns: box });
+    return;
+  }
+  if (step.kind === 'synth') {
+    const box = el('div', 'synth live');
+    const by = el('div', 'by', E.synthByLine(step.seat));
+    const h = el('h2', null, 'The strongest answer the room can support');
+    const body = el('div', 'synth-body');
+    box.append(by, h, body);
+    $('steps').appendChild(box);
+    stepEls.set(step.id, { root: box, turns: box, synthBody: body });
+    return;
+  }
+  const sec = el('section', 'round');
+  sec.dataset.step = step.id;
+  const head = el('div', 'round-head');
+  head.append(el('span', 'round-num', String(roomNumber(step)).padStart(2, '0')),
+              el('h3', 'round-name', step.name), el('span', 'round-rule'));
+  sec.appendChild(head);
+  if (step.note) sec.appendChild(el('p', 'round-note', step.note));
+  if (step.kind === 'room') sec.appendChild(saidEl('You, to the whole room', step.text));
+  $('steps').appendChild(sec);
+  stepEls.set(step.id, { root: sec, turns: sec });
+}
+
+function drawTurn(step, turn) {
+  const host = stepEls.get(step.id);
+  if (step.kind === 'synth') {
+    turnEls.set(turn.id, { root: host.root, body: host.synthBody });
+    return;
+  }
+  const a = el('article', `turn live seat-${turn.seat}${step.kind === 'reply' ? ' in-thread' : ''}`);
+  a.dataset.turn = turn.id;
+  const head = el('div', 'turn-head');
+  const meta = el('span', 'turn-meta');
+  head.append(el('span', 'turn-who', E.SEAT[turn.seat].label), meta);
+  const body = el('div', 'turn-body');
+  const acts = el('div', 'turn-acts');
+  const thread = el('div', 'thread');
+  a.append(head, body, acts);
+  if (step.kind !== 'reply') a.appendChild(thread);
+  host.turns.appendChild(a);
+  turnEls.set(turn.id, { root: a, body, meta, acts, thread: step.kind === 'reply' ? host.turns : thread });
+}
+
+function paintTurn(step, turn) {
+  const t = turnEls.get(turn.id);
+  if (!t) return;
+  if (step.kind === 'synth') return paintSynth(step, turn);
+  t.root.classList.remove('live');
+  t.meta.textContent = E.metaLine(turn.meta);
+  if (turn.ok) {
+    t.body.innerHTML = E.fmt(turn.text);
+    const reply = el('button', 'linkish reply-b', 'Reply');
+    reply.type = 'button';
+    reply.setAttribute('aria-label', `Reply to ${E.SEAT[turn.seat].short} alone`);
+    // A reply in a thread continues that thread, under the answer it started from.
+    reply.addEventListener('click', () => openReply(turn.seat, step.kind === 'reply' ? step.parent : turn.id));
+    t.acts.appendChild(reply);
+  } else {
+    t.root.classList.add('failed');
+    t.body.innerHTML = turn.text.trim() ? E.fmt(turn.text) : '';
+    const why = turn.meta.aborted ? 'stopped' : (turn.meta.error || 'no answer');
+    t.meta.textContent = '';
+    t.meta.appendChild(el('span', 'turn-status', `${E.SEAT[turn.seat].short} did not finish this step — ${why}`));
+  }
+}
+
+function paintSynth(step, turn) {
+  const host = stepEls.get(step.id);
+  host.root.classList.remove('live');
+  if (!turn.ok) {
+    const { clean } = E.splitConfidence(turn.text);
+    host.synthBody.innerHTML = clean.trim() ? E.fmt(clean) : '';
+    host.synthBody.appendChild(el('p', 'turn-status',
+      `This synthesis did not finish — ${turn.meta.error || 'no answer'}. What you see above, if anything, is partial.`));
+    return;
+  }
+  const { clean, confidence } = E.splitConfidence(turn.text);
+  host.synthBody.innerHTML = E.fmt(clean);
+  if (confidence != null) {
+    const c = el('div', 'conf');
+    const bar = el('span', 'conf-bar');
+    const fill = el('span', 'conf-fill');
+    fill.style.width = `${confidence * 100}%`;
+    bar.appendChild(fill);
+    c.append(el('span', 'conf-label', 'Stated confidence'), bar, el('span', 'conf-num', confidence.toFixed(2)));
+    host.root.appendChild(c);
+  }
+}
+
+function notice(html, parent) {
+  const d = el('div', 'notice');
+  d.innerHTML = html;            // callers pass only fixed text and escaped seat names
+  (parent || $('steps')).appendChild(d);
+}
+
+function afterStep(step) {
+  if (step.stopped) return;
+  const failed = step.turns.filter(t => !t.ok);
+  const ok = step.turns.length - failed.length;
+  if (!failed.length) return;
+  const where = stepEls.get(step.id).root;
+  const names = failed.map(t => E.esc(E.SEAT[t.seat].short));
+  const diag = '<button class="linkish diag" type="button">Copy diagnostics</button>';
+  if (step.kind === 'synth' || step.kind === 'reply') {
+    notice(`<b>${names[0]} did not answer.</b> You can try the step again. ${diag}`, where);
+  } else if (ok > 0) {
+    notice(`<b>${names.join(' and ')} ${names.length > 1 ? 'were' : 'was'} unavailable for this step.</b> ` +
+      `The room carried on with ${ok} participant${ok === 1 ? '' : 's'}. ${failed.length > 1 ? 'They' : 'It'} will ` +
+      `be shown what ${failed.length > 1 ? 'they' : 'it'} missed at the next cross review. ${diag}`, where);
+  } else {
+    notice(`<b>Every model failed this step.</b> ${diag}`, where);
+  }
+}
+
+function paintLedger() {
+  const { per, tot } = E.ledger(state.conv);
+  const box = $('ledger');
+  box.hidden = false;
+  box.innerHTML =
+    `<span><b>${tot.turns}</b> turns</span><span><b>${E.num(tot.tokens)}</b> tokens</span>` +
+    `<span><b>${tot.cites}</b> sources</span><span><b>$${tot.cost.toFixed(2)}</b> billed by OpenRouter</span>` +
+    E.SEATS.filter(s => per[s.id]).map(s =>
+      `<span>${E.esc(s.short)} <b>$${per[s.id].cost.toFixed(2)}</b></span>`).join('');
+}
+
+/** Draw a whole conversation from its record. Used for a fresh run as it happens and,
+ *  from release 3, for a reopened one. */
+function drawAll(conv) {
+  stepEls.clear(); turnEls.clear();
+  $('steps').textContent = '';
+  for (const step of conv.steps) {
+    drawStep(step);
+    for (const t of step.turns) { drawTurn(step, t); if (!t.pending) paintTurn(step, t); }
+    afterStep(step);
+  }
+}
+
+/* ------------------------------------------------------- the next step ---- */
+function paintNext() {
+  const conv = state.conv;
+  const bar = $('next');
+  if (!conv || !conv.steps.some(s => s.done)) { bar.hidden = true; return; }
+  bar.hidden = false;
+  const ch = E.choices(conv);
+  const set = (id, on, key) => {
+    const b = $(id);
+    b.disabled = state.busy || !on;
+    b.classList.toggle('on', !state.busy && ch.highlight === key);
+  };
+  set('do-review', ch.review, 'review');
+  set('do-revise', ch.revise, 'revise');
+  set('do-synth', ch.synth, 'synth');
+  $('do-exchange').disabled = state.busy || !ch.review;
+  $('do-exchange').parentElement.hidden = !ch.review;
+  $('do-room').disabled = state.busy || !$('say').value.trim();
+  $('say').disabled = state.busy;
+  $('synth-seat').disabled = state.busy || !ch.synth;
+  const names = { review: 'Cross review', revise: 'Revise', synth: 'Synthesize' };
+  $('next-label').textContent = state.busy ? 'Working…'
+    : ch.highlight ? `Next on the common path: ${names[ch.highlight]}. Or choose anything below.`
+    : 'What next? Ask a follow-up, reply to one model, or run any step again.';
+  document.querySelectorAll('.reply-b').forEach(b => { b.disabled = state.busy; });
+}
+
+function fillSynthPicker() {
+  const sel = $('synth-seat');
+  sel.textContent = '';
+  for (const id of state.conv.team) {
+    const o = el('option', null, `by ${E.SEAT[id].short}`);
+    o.value = id;
+    sel.appendChild(o);
+  }
+  sel.value = E.synthesizerFor(state.conv.team, state.synthPick);
+}
+
+function setKeepable() {
+  const any = !!state.conv && state.conv.steps.some(s => s.turns.some(t => t.ok));
+  document.querySelectorAll('[data-download],[data-pdf]').forEach(b => { b.disabled = !any || state.busy; });
+  $('run-foot').hidden = !any;
+}
+
+/* ------------------------------------------------------------ running ---- */
+function hooks() {
+  return {
+    key: state.key,
+    signal: state.controller.signal,
+    onStep: step => { drawStep(step); $('stage-now').textContent = (VERBS[step.kind] || step.name) + '…'; },
+    onTurn: (step, turn) => drawTurn(step, turn),
+    onDelta: (step, turn, chunk) => {
+      const t = turnEls.get(turn.id);
+      if (!t) return;
+      t.body.textContent += chunk;
+      if (step.kind !== 'synth') t.body.scrollIntoView({ block: 'nearest' });
+    },
+    onTurnDone: (step, turn) => { paintTurn(step, turn); paintLedger(); },
+  };
+}
+
+/** Run one step: the only way anything is sent. One step at a time. */
+async function doStep(spec) {
+  if (state.busy || !state.conv) return;
+  if (!state.key) { openKey('Add your key, then choose the step again.'); return; }
+  state.busy = true;
+  state.controller = new AbortController();
+  $('stop').disabled = false;
+  closeReplyForms();
+  paintNext(); setKeepable();
+  let step;
+  try {
+    step = await E.runStep(state.conv, spec, hooks());
+    afterStep(step);
+  } finally {
+    finishWork(step && step.stopped);
+  }
+  return step;
+}
+
+function finishWork(stopped) {
+  state.busy = false;
+  $('stop').disabled = true;
+  $('stage-now').textContent = stopped ? 'stopped' : 'your move';
+  paintLedger();
+  paintNext();
+  setKeepable();
+}
+
+/** The note shown under a cross review: the reveal the first time, then the rest. */
+function reviewNote(instruction) {
+  if (instruction === 'exchange') return NOTES.exchange;
+  return state.conv.steps.some(s => s.kind === 'review' || s.kind === 'revise') ? NOTES.reconsider : NOTES.critique;
+}
+
+async function start() {
+  const question = $('question').value.trim();
+  if (!question) { $('question').focus(); return; }
+  if (!state.key) { openKey('Add your key, then press Ask the room again.'); return; }
+  if (!state.team.length || state.busy) return;
+
+  const date = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  state.conv = E.newConversation({ question, team: state.team, date, mode: state.mode });
+  showView('run');
+  $('run-question').textContent = question;
+  $('run-question').focus();      // hiding the ask view drops focus to <body> otherwise
+  $('ledger').hidden = true;
+  $('say').value = '';
+  drawAll(state.conv);
+  fillSynthPicker();
+
+  if (state.mode === 'converse') {
+    await doStep({ kind: 'ask', note: NOTES.ask });
+    return;
+  }
+  // Directed: the four rounds and the synthesis, without stopping.
+  state.busy = true;
+  state.controller = new AbortController();
+  $('stop').disabled = false;
+  paintNext(); setKeepable();
+  let outcome;
+  let prev = null;
+  try {
+    const h = hooks();
+    // A step's notice is written once it is finished, which is when the next one starts.
+    h.onStep = step => {
+      if (prev) afterStep(prev);
+      prev = step;
+      drawStep(step);
+      $('stage-now').textContent = (VERBS[step.kind] || step.name) + '…';
+    };
+    outcome = await E.runDirected(state.conv, h, $('synth-seat').value, kind => {
+      if (prev) { afterStep(prev); prev = null; }
+      if (kind === 'short') {
+        notice('<b>Fewer than two models are still answering.</b> There is no room left to ' +
+               'argue with, so it went straight to the synthesis.');
+      } else if (kind === 'failed') {
+        notice('<b>The room stopped here</b> rather than synthesizing nothing.');
+      }
+    });
+    if (prev) afterStep(prev);
+  } finally {
+    finishWork(outcome === 'stopped');
+  }
+}
+
+/* ------------------------------------------------------------- replies ---- */
+function closeReplyForms() { document.querySelectorAll('.reply-form').forEach(f => f.remove()); }
+
+function openReply(seat, rootId) {
+  if (state.busy) return;
+  closeReplyForms();
+  const host = turnEls.get(rootId);
+  if (!host) return;
+  const f = el('div', 'reply-form');
+  const id = 'reply-' + rootId;
+  const label = el('label', 'sr-only', `Your reply to ${E.SEAT[seat].short}`);
+  label.htmlFor = id;
+  const ta = el('textarea');
+  ta.id = id; ta.rows = 2;
+  ta.placeholder = `A question or comment for ${E.SEAT[seat].short} alone…`;
+  const send = el('button', 'btn-solid', `Send to ${E.SEAT[seat].short}`);
+  send.type = 'button';
+  const cancel = el('button', 'btn-quiet sm', 'Cancel');
+  cancel.type = 'button';
+  const row = el('div', 'reply-row');
+  row.append(send, cancel);
+  f.append(label, ta, row);
+  host.thread.appendChild(f);
+  ta.focus();
+  const go = () => {
+    const text = ta.value.trim();
+    if (!text) { ta.focus(); return; }
+    doStep({ kind: 'reply', seat, parent: rootId, text });
+  };
+  send.addEventListener('click', go);
+  cancel.addEventListener('click', () => f.remove());
+  ta.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') go(); });
+}
+
+/* ---------------------------------------------------------- diagnostics --- */
+/**
+ * A report for a failing seat, built here in the page. It carries no API key and
+ * no model output — only what the conversation asked for and what came back wrong.
+ */
+function diagnostics() {
+  const c = state.conv;
+  const turn = (st, t) => ({
+    step: st.name,
+    kind: st.kind,
+    seat: t.seat,
+    model: t.model,
+    ok: t.ok,
+    http: t.meta ? t.meta.http ?? null : null,
+    finish_reason: t.meta ? t.meta.finish ?? null : null,
+    provider: t.meta ? t.meta.provider ?? null : null,
+    model_served: t.meta ? t.meta.served ?? null : null,
+    latency_s: t.meta ? t.meta.latency ?? null : null,
+    answer_chars: (t.text || '').length,
+    chars_before_error: t.meta ? t.meta.errorAfterChars ?? null : null,
+    usage: (t.meta && t.meta.usage) || null,
+    error: (t.meta && t.meta.error) || null,
+    error_detail: (t.meta && t.meta.errorDetail) || null,
+    error_body: (t.meta && t.meta.errorBody) || null,
+  });
+  return {
+    what: 'Room of Models diagnostics (version 2). No API key and no model text are included.',
+    when: new Date().toISOString(),
+    page: location.origin + location.pathname,
+    user_agent: navigator.userAgent,
+    conversation: {
+      mode: c.mode,
+      team: c.team,
+      question_chars: c.question.length,
+      steps: c.steps.map(s => s.kind),
+    },
+    seats: E.SEATS.filter(s => c.team.includes(s.id)).map(s => ({ id: s.id, model: s.model })),
+    turns: c.steps.flatMap(st => st.turns.map(t => turn(st, t))),
+  };
+}
+
+async function copyDiagnostics(btn) {
+  const text = JSON.stringify(diagnostics(), null, 2);
+  const say = m => { btn.textContent = m; setTimeout(() => { btn.textContent = 'Copy diagnostics'; }, 2400); };
+  try {
+    await navigator.clipboard.writeText(text);
+    say('Copied — paste it into the bug report');
+  } catch (_) {
+    saveFile(text, 'application/json', 'room-of-models-diagnostics.json');
+    say('Saved as a file');
+  }
+}
+
+/* --------------------------------------------------- keeping a copy ---- */
+function saveFile(text, type, name) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+function download() {
+  let css = '';
+  for (const sheet of document.styleSheets) {
+    try { for (const rule of sheet.cssRules) css += rule.cssText + '\n'; }
+    catch (_) { /* a stylesheet we cannot read is one we did not ship */ }
+  }
+  const slug = state.conv.question.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48);
+  saveFile(E.transcriptHtml(state.conv, css), 'text/html;charset=utf-8', `room-of-models-${slug || 'run'}.html`);
+}
+
+/** Save as PDF is the browser's own print dialog; the print stylesheet in v2.css
+ *  leaves the conversation and drops every control. No PDF library. */
+function savePdf() {
+  closeReplyForms();
+  window.print();
+}
+
+/* ----------------------------------------------------------------- key ---- */
+function paintKey() {
+  $('key-dot').classList.toggle('set', !!state.key);
+  $('key-btn-label').textContent = state.key ? 'Key set' : 'Add key';
+  $('tagline').textContent = state.key ? '' : ' — bring your own OpenRouter key';
+}
+function keyState() {
+  $('key-state').textContent = state.key
+    ? (state.remembered ? 'A key is saved in this browser.' : 'A key is set for this tab only.')
+    : 'No key set.';
+}
+function openKey(msg) {
+  $('key').value = state.key;
+  $('remember').checked = state.remembered;
+  keyState();
+  if (msg) $('key-state').textContent = msg;
+  $('key-dialog').showModal();
+}
+function loadPrefs() {
+  try {
+    const k = localStorage.getItem(LS_KEY);
+    if (k) { state.key = k; state.remembered = true; }
+    const t = JSON.parse(localStorage.getItem(LS_TEAM) || 'null');
+    if (Array.isArray(t) && t.length && t.every(id => E.SEAT[id])) state.team = t;
+    const s = localStorage.getItem(LS_SYNTH);
+    if (s && E.SEAT[s]) state.synthPick = s;
+  } catch (_) { /* private mode, or storage blocked — memory-only is a fine fallback */ }
+}
+
+/** The app has three screens; exactly one is ever visible. */
+function showView(name) {
+  for (const v of ['ask', 'run', 'how']) $(v + '-view').hidden = (v !== name);
+  window.scrollTo({ top: 0, behavior: 'auto' });
+}
+
+/* -------------------------------------------------------------- wiring ---- */
+function buildTeam() {
+  const box = $('team');
+  box.textContent = '';
+  for (const s of E.SEATS) {
+    const b = el('button', `member seat-${s.id}`);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(state.team.includes(s.id)));
+    b.append(el('span', 'dot'), el('span', null, s.short), el('span', 'vendor', s.vendor));
+    b.addEventListener('click', () => {
+      const on = state.team.includes(s.id);
+      if (on && state.team.length === 1) return;          // somebody has to be in the room
+      state.team = on ? state.team.filter(x => x !== s.id)
+                      : E.SEATS.map(x => x.id).filter(x => x === s.id || state.team.includes(x));
+      b.setAttribute('aria-pressed', String(!on));
+      try { localStorage.setItem(LS_TEAM, JSON.stringify(state.team)); } catch (_) {}
+    });
+    box.appendChild(b);
+  }
+  box.appendChild(el('span', 'team-note', 'click to seat or unseat'));
+}
+
+function wireModes() {
+  const segs = [...document.querySelectorAll('.seg-b')];
+  const pick = btn => {
+    state.mode = btn.dataset.mode;
+    segs.forEach(b => {
+      const on = b === btn;
+      b.setAttribute('aria-checked', String(on));
+      b.tabIndex = on ? 0 : -1;          // roving tabindex: one stop for the group
+    });
+  };
+  segs.forEach((btn, i) => {
+    btn.tabIndex = btn.getAttribute('aria-checked') === 'true' ? 0 : -1;
+    btn.addEventListener('click', () => pick(btn));
+    btn.addEventListener('keydown', e => {
+      const d = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+      let next = null;
+      if (d) next = segs[(i + d + segs.length) % segs.length];
+      else if (e.key === 'Home') next = segs[0];
+      else if (e.key === 'End') next = segs[segs.length - 1];
+      if (!next) return;
+      e.preventDefault();
+      pick(next);
+      next.focus();
+    });
+  });
+}
+
+function init() {
+  // One address keeps one browser storage. The default Azure hostname serves the same
+  // files, so send it to the real one rather than let it grow a separate copy.
+  if (/\.azurestaticapps\.net$/.test(location.hostname)) {
+    location.replace('https://roomofmodels.site' + location.pathname + location.search + location.hash);
+    return;
+  }
+  loadPrefs();
+  buildTeam();
+  wireModes();
+
+  $('run').addEventListener('click', start);
+  $('question').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') start(); });
+
+  $('do-review').addEventListener('click', () => doStep({ kind: 'review', note: reviewNote() }));
+  $('do-exchange').addEventListener('click', () =>
+    doStep({ kind: 'review', instruction: 'exchange', name: 'Closing word', note: reviewNote('exchange') }));
+  $('do-revise').addEventListener('click', () => doStep({ kind: 'revise', note: NOTES.revise }));
+  $('do-synth').addEventListener('click', () => doStep({ kind: 'synth', seat: $('synth-seat').value }));
+  $('synth-seat').addEventListener('change', () => {
+    state.synthPick = $('synth-seat').value;
+    try { localStorage.setItem(LS_SYNTH, state.synthPick); } catch (_) {}
+  });
+  const sendRoom = () => {
+    const text = $('say').value.trim();
+    if (!text) { $('say').focus(); return; }
+    doStep({ kind: 'room', text, note: NOTES.room }).then(step => { if (step) $('say').value = ''; });
+  };
+  $('do-room').addEventListener('click', sendRoom);
+  $('say').addEventListener('input', paintNext);
+  $('say').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') sendRoom(); });
+
+  $('open-key').addEventListener('click', () => openKey());
+  $('open-privacy').addEventListener('click', () => $('privacy-dialog').showModal());
+  document.querySelectorAll('[data-download]').forEach(b => b.addEventListener('click', download));
+  document.querySelectorAll('[data-pdf]').forEach(b => b.addEventListener('click', savePdf));
+
+  // Notices are created mid-run, so their buttons are handled by delegation.
+  document.addEventListener('click', e => {
+    const b = e.target.closest('.diag');
+    if (b && state.conv) copyDiagnostics(b);
+  });
+  $('stop').addEventListener('click', () => {
+    if (state.controller) state.controller.abort();
+    $('stop').disabled = true;
+  });
+  $('restart').addEventListener('click', () => {
+    if (state.controller) state.controller.abort();
+    showView('ask');
+    $('question').focus();
+  });
+
+  // "How it works" never disturbs a conversation — the run view keeps updating behind it.
+  $('open-how').addEventListener('click', () => showView('how'));
+  $('how-back').addEventListener('click', () => showView(state.conv ? 'run' : 'ask'));
+  $('how-start').addEventListener('click', () => { showView('ask'); $('question').focus(); });
+
+  $('clear-key').addEventListener('click', () => {
+    state.key = '';
+    state.remembered = false;
+    try { localStorage.removeItem(LS_KEY); } catch (_) {}
+    paintKey();
+    $('key-dialog').close('cleared');
+  });
+  $('key-dialog').addEventListener('close', () => {
+    const v = $('key-dialog').returnValue;
+    if (v === 'save') {
+      state.key = $('key').value.trim();
+      state.remembered = $('remember').checked;
+      try {
+        if (state.remembered && state.key) localStorage.setItem(LS_KEY, state.key);
+        else localStorage.removeItem(LS_KEY);
+      } catch (_) {}
+    }
+    paintKey();
+  });
+
+  // Condense the header once the page moves; also switches on its hairline rule.
+  const bar = document.querySelector('.bar');
+  const onScroll = () => bar.classList.toggle('scrolled', window.scrollY > 8);
+  addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
+
+  paintKey();
+}
+
+document.addEventListener('DOMContentLoaded', init);
