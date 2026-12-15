@@ -217,6 +217,22 @@ minor, three of them test gaps). Changes:
   as received, and Directed's Exchange with a recovering model (21 requests, as v1).
 Not changed: saved-default handling is tested in the browser, not by the node suites (they have
 no DOM); the name warning for blind wordings remains a courtesy (F6, as decided).
+
+### Fourth (narrow) pass on release 2
+Astra confirmed A6, A7 and the byte-for-byte Directed match, resolved or accepted 11 of 14, and
+found one leak and two regressions. Fixed:
+- **Edits are tied to where they were made** (`pendingFor`): a conversation, or the ask page
+  for the next question. An edit made for one is never sent in the other, by any route (How it
+  works → Back no longer carries an ask-page edit into an old conversation).
+- **A follow-up a model received empties the box**, so it cannot go out a second time as a note.
+- **Received** also counts OpenRouter reporting it processed the request (a 200 with usage),
+  and the page and download now say what was observed — "no model answered; left out of the
+  conversation" — rather than claiming nothing arrived. The per-model view says when nothing
+  came back and the request may not have reached OpenRouter.
+- The panel says an edit in Directed goes with the first round that uses that wording.
+- Tests: every answer in a first-sight Revise without `{other answers}`; a failed reveal stays
+  blind for the next message; the blind test fills `{absent}`, `{date}` and `{note}` too.
+Release 2 merges after this pass; Astra's four passes are recorded above.
 ## Release 3: history (requirements D1–D11)
 
 - **Where.** One IndexedDB database (`room-of-models`) with two stores: conversations and
@@ -288,6 +304,30 @@ no DOM); the name warning for blind wordings remains a courtesy (F6, as decided)
 - **Drawer (F21), download (F23).** The page behind the drawer is inert while it is open and
   focus returns to History; Escape while renaming cancels the rename only. The downloaded file
   no longer leaves room for a history panel it does not have.
+
+### Narrow check of release 3's fixes: frames are worked out again, never trusted
+Astra's narrow check said hold: 10 resolved, 14 not, five regressions, and it reproduced A6/A7
+breaches with crafted import files plus a start-up privacy gap. The import breaches all came
+from trusting a file's record of what each model was shown. So that record is no longer read
+from a file at all: **on import and on every reopen, each turn's frame is worked out again by
+the same planning the live page uses** (`recheckFrames`, with `planStep` taking the record's own
+step ids). A genuine record comes back exactly as it was (tested); a tampered one is corrected,
+or refused if a turn could not have happened (a reply answered by two models). Also:
+- A turn counts as answered only with the live page's evidence, a finish reason included.
+- Ids up to nine digits; a file whose counter leaves no room is refused; revisions are bounded.
+- A wording too long, or repeating a placeholder more than three times, refuses the file.
+- The key is cut out of an error body before it is shortened, so no part of it survives.
+- The Private switch is disabled until the saved setting is read.
+- Opening a conversation never writes (another tab may still be answering it).
+- A failed save is retried at the next answer, not given up on; only a conflict with another
+  tab stops saving. "Your move" waits until nothing is left to save.
+- Deleting a conversation, or Delete all, takes its question out of the ask box; Delete all
+  forgets only the conversation open when it was confirmed.
+- Imported defaults that this browser will not keep are not used; a fresh profile takes the
+  file's synthesizer. The panel no longer says "never uploaded" without qualification.
+Accepted, recorded: restoring a deleted conversation from an older backup gives it a revision
+above the deletion, so a later edit made elsewhere at a lower revision is not preferred over it
+(F7 edge); Export all has no cap below Import's 20,000 conversations (F16 edge).
 ## Release 4: install and polish
 
 - **Installable.** `site/v2/manifest.webmanifest` with icons rendered from the Tandem Works mark

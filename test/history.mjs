@@ -15,6 +15,7 @@ const E = require(process.env.ENGINE || '../site/v2/engine.js');
 const H = require(process.env.HISTORY || '../site/v2/history.js');
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/deliberate-v1.json', import.meta.url), 'utf8'));
 const ALL = E.SEATS.map(s => s.id);
+const joined = c => c.body.messages.map(m => m.content).join('\n');
 
 let failures = 0;
 const results = [];
@@ -261,6 +262,33 @@ await test('An error that echoes the key is stored without it, and failure detai
   const back = H.sanitizeConversation(JSON.parse(JSON.stringify(conv)), E);
   const m = back.steps[0].turns[0].meta;
   check(m.errorBody && m.errorDetail && m.http === 401, 'diagnostics were dropped on reopen');
+});
+
+await test('Frames are worked out again on import: a genuine record comes back exactly, a tampered one is corrected or refused', async () => {
+  const conv = await sampleConversation();
+  const back = H.sanitizeConversation(JSON.parse(JSON.stringify(conv)), E);
+  check(JSON.stringify(back.steps.map(st => st.turns.map(t => t.frame))) === JSON.stringify(conv.steps.map(st => st.turns.map(t => t.frame))),
+    'a genuine record\'s frames changed on import');
+  // The reviewer's tamper: a follow-up before any reveal, relabelled as after it.
+  const stub = makeStub(defaultScript); globalThis.fetch = stub.fetch;
+  const c2 = E.newConversation({ question: 'Q', team: ['opus', 'sol'], date: 'd' });
+  await E.runStep(c2, { kind: 'ask' }, { key: 'k' });
+  await E.runStep(c2, { kind: 'room', text: 'more?' }, { key: 'k' });
+  const raw = JSON.parse(JSON.stringify(c2));
+  for (const t of raw.steps[1].turns) t.frame.prompt = 'room_message, room revealed';
+  raw.steps[1].turns[0].frame.shown.push(raw.steps[0].turns[1].id);
+  const fixed = H.sanitizeConversation(raw, E);
+  check(fixed.steps[1].turns.every(t => t.frame.prompt === 'room_message' && t.frame.shown.length === 1), 'a tampered frame was kept');
+  const n = stub.calls.length;
+  await E.runStep(fixed, { kind: 'room', text: 'and again?' }, { key: 'k' });
+  for (const c of stub.calls.slice(n)) check(!joined(c).includes('Said to the whole room') && !joined(c).includes('one of several'), 'a tampered import broke blindness');
+  // A turn for a model that could not have been asked in that step is refused.
+  const bad = JSON.parse(JSON.stringify(c2));
+  bad.steps[1].kind = 'reply'; bad.steps[1].seat = 'opus'; bad.steps[1].parent = bad.steps[0].turns[0].id;
+  check(H.sanitizeConversation(bad, E) === null, 'a reply answered by two models was accepted');
+  // A turn without a finish reason is not an answer (the live page fails it).
+  const nf = JSON.parse(JSON.stringify(c2)); nf.steps[0].turns[0].meta.finish = null;
+  check(!H.sanitizeConversation(nf, E).steps[0].turns[0].ok, 'a turn with no finish reason imported as answered');
 });
 
 console.log(results.join('\n'));

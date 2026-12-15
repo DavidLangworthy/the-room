@@ -179,9 +179,11 @@ function newConversation({ question, team, date, mode = 'converse', id }) {
 function nextId(conv, prefix) { conv.seq = (conv.seq || 0) + 1; return prefix + conv.seq; }
 
 const askStep = conv => conv.steps.find(s => s.kind === 'ask');
-/** A model received a message if it answered it or began to: some of its answer came back.
- *  A request that failed before any answer, here or on the way, is no evidence it arrived. */
-const received = step => step.turns.some(t => t.ok || (t.text || '').trim());
+/** A model received a message if it answered it, began to (some of its answer came back),
+ *  or OpenRouter reported processing it (a 200 with usage). Anything less is no evidence it
+ *  arrived, and the message is left out of what the models see next. */
+const received = step => step.turns.some(t => t.ok || (t.text || '').trim() ||
+  (t.meta && t.meta.http === 200 && t.meta.usage && finite(t.meta.usage.total_tokens) > 0));
 const okTurns = step => step.turns.filter(t => t.ok);
 
 /** Everything a model could be shown, in record order: each user message, then that
@@ -256,7 +258,7 @@ function planStep(conv, spec) {
   const idx = itemIndex(conv);
   const ask = askStep(conv);
   const step = {
-    id: nextId(conv, 's'),
+    id: spec.id || nextId(conv, 's'),     // an id is given only when a record is re-checked
     kind: spec.kind,
     name: spec.name || STEP_NAMES[spec.kind],
     note: spec.note || '',
@@ -264,6 +266,7 @@ function planStep(conv, spec) {
     seat: spec.seat || null,          // reply: who it was for. synth: who wrote it.
     parent: spec.parent || null,      // reply: the answer its thread hangs under
     instruction: spec.instruction || null,
+    revealedOnly: !!spec.revealedOnly,
     // The user's note for this step (C9). Only steps that send an instruction take one.
     userNote: ['review', 'revise', 'synth'].includes(spec.kind) && spec.userNote ? String(spec.userNote) : '',
     started: new Date().toISOString(),
@@ -545,7 +548,8 @@ async function streamOne(model, messages, onDelta, signal, key) {
     if (!res.ok) {
       let detail = `HTTP ${res.status}`;
       try {
-        const body = await res.text();
+        let body = await res.text();
+        if (key && key.length >= 8) body = body.split(key).join('[your key]');   // before it is shortened
         meta.errorBody = body.slice(0, 1500);
         const j = JSON.parse(body);
         if (j.error) {
@@ -966,7 +970,7 @@ function transcriptHtml(conv, css) {
     const replies = threadOf(rootId);
     if (!replies.length) return '';
     return `<div class="thread">${replies.map(r =>
-      `<div class="said${received(r) ? '' : ' unreceived'}"><span class="said-who">You, to ${esc(SEAT[r.seat].short)} alone${received(r) ? '' : ' — not received'}${editedMark(r)}</span>` +
+      `<div class="said${received(r) ? '' : ' unreceived'}"><span class="said-who">You, to ${esc(SEAT[r.seat].short)} alone${received(r) ? '' : ' — no answer; left out of the conversation'}${editedMark(r)}</span>` +
       `<div class="said-body">${esc(r.text)}</div></div>` +
       r.turns.map(t => turnHtml(t, ' in-thread')).join('')).join('')}</div>`;
   }
@@ -994,7 +998,7 @@ function transcriptHtml(conv, css) {
     parts.push(`<section class="round"><div class="round-head"><span class="round-num">${String(n).padStart(2, '0')}</span>` +
       `<h3 class="round-name">${esc(st.name)}</h3>${editedMark(st)}<span class="round-rule"></span></div>` +
       (st.note ? `<p class="round-note">${esc(st.note)}</p>` : '') +
-      (st.kind === 'room' ? `<div class="said${received(st) ? '' : ' unreceived'}"><span class="said-who">You, to the whole room${received(st) ? '' : ' — not received by any model'}</span>` +
+      (st.kind === 'room' ? `<div class="said${received(st) ? '' : ' unreceived'}"><span class="said-who">You, to the whole room${received(st) ? '' : ' — no model answered; left out of the conversation'}</span>` +
         `<div class="said-body">${esc(st.text)}</div></div>` : '') + noteHtml(st));
     for (const t of st.turns) parts.push(turnHtml(t));
     parts.push('</section>');

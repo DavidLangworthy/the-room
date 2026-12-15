@@ -39,8 +39,8 @@ const NOTES = {
   exchange: E.DIRECTED[3].note,
   revise: 'Each model reads what the others have said since it last looked and rewrites its own ' +
           'answer. The earlier answers stay where they are.',
-  room: 'Every model answered your message alone. None of them sees another\'s reply until the ' +
-        'next cross review or revise.',
+  room: 'Your message went to every model, and each answers it alone. None of them sees another\'s ' +
+        'reply until the next cross review or revise.',
 };
 
 const VERBS = {
@@ -243,7 +243,8 @@ function afterStep(step) {
   const host = stepEls.get(step.id);
   if (host && host.said && !step.turns.some(t => t.pending) && !E.received(step)) {
     host.said.classList.add('unreceived');
-    host.said.firstChild.appendChild(document.createTextNode(step.kind === 'room' ? ' — not received by any model' : ' — not received'));
+    host.said.firstChild.appendChild(document.createTextNode(step.kind === 'room'
+      ? ' — no model answered; left out of the conversation' : ' — no answer; left out of the conversation'));
   }
   if (step.stopped) return;
   const failed = step.turns.filter(t => !t.ok);
@@ -253,8 +254,8 @@ function afterStep(step) {
   const names = failed.map(t => E.esc(E.SEAT[t.seat].short));
   const diag = '<button class="linkish diag" type="button">Copy diagnostics</button>';
   if ((step.kind === 'reply' || step.kind === 'room') && !E.received(step)) {
-    notice(`<b>No model received this message.</b> It is not part of the conversation; your words are ` +
-      `still in the box to send again. ${diag}`, where);
+    notice(`<b>No model answered this message.</b> It is left out of what the models see next; your ` +
+      `words are still in the box to send again. ${diag}`, where);
   } else if (step.kind === 'synth' || step.kind === 'reply') {
     notice(`<b>${names[0]} did not answer.</b> You can try the step again. ${diag}`, where);
   } else if (ok > 0) {
@@ -422,7 +423,7 @@ async function doStep(spec) {
   paintNext(); setKeepable();
   // The wording for this step: the user's edits for the next step, over their saved
   // defaults (C4). One action, one use: the edits go with this step and are cleared now.
-  const edits = takePending();
+  const edits = takePending(spec.kind === 'ask' ? 'ask' : state.conv.id);
   spec = Object.assign({}, spec, { instructions: Object.assign(nextDefaults(), edits) });
   let step;
   try {
@@ -438,10 +439,14 @@ async function doStep(spec) {
  *  again; edits for the next step were used by this attempt (C4: that step alone). */
 const answered = step => !!step && step.turns.some(t => t.ok);
 
-/** Take the edits for the next step, leaving none pending. */
-function takePending() {
+/** Take the edits for the next step, leaving none pending. Edits are tied to where they
+ *  were made: a conversation, or the ask page (for the next question). Edits made for one
+ *  are never sent in the other. */
+function takePending(where) {
+  if ((state.pendingFor || 'ask') !== where) return {};
   const out = state.pending;
   state.pending = {};
+  state.pendingFor = null;
   paintPending();
   return out;
 }
@@ -466,7 +471,9 @@ function finishWork(stopped) {
   if (conv && !conv.private && state.historyOk) {
     $('stage-now').textContent = 'saving…';
     persist(conv).then(() => {
-      if (state.conv === conv && !state.busy) $('stage-now').textContent = done;
+      if (state.conv === conv && !state.busy) {
+        $('stage-now').textContent = savesPending > 0 ? 'saving…' : conv.saveFailed ? 'not saved' : done;
+      }
       renderHistory();
     });
   } else {
@@ -530,7 +537,7 @@ async function start() {
     };
     // Saved defaults go with every round; an edit for the next step goes with the first
     // round that sends that wording (runDirected), and is cleared as the run starts.
-    const edits = takePending();
+    const edits = takePending('ask');
     outcome = await E.runDirected(state.conv, h, $('synth-ask').value, kind => {
       if (prev) { afterStep(prev); prev = null; }
       if (kind === 'short') {
@@ -660,8 +667,9 @@ async function saveDefaults() {
 
 function paintPending() {
   const on = !!Object.keys(state.pending).length;
-  $('pending').hidden = !on;
-  $('pending-ask').hidden = !on;
+  const where = state.pendingFor || 'ask';
+  $('pending').hidden = !on || !state.conv || where !== state.conv.id;
+  $('pending-ask').hidden = !on || where !== 'ask';
 }
 
 
@@ -676,7 +684,8 @@ function openInstrEdit() {
   body.append(h,
     el('p', 'dlg-note', 'What the models are told around your question and your messages. Your own ' +
       'words, and the other answers a step exists to show, are always sent. An edit goes with the next ' +
-      'step you take (in Directed, the whole run) unless you save it as your default. Words in braces, ' +
+      'step you take (in Directed, the first round that uses that wording) unless you save it as your ' +
+      'default. Words in braces, ' +
       'like {other answers}, are filled in for you.'));
   const problem = el('p', 'instr-warn');
   problem.setAttribute('role', 'alert');
@@ -782,8 +791,8 @@ function openInstrEdit() {
         if (ta.value === base) delete state.pending[k]; else state.pending[k] = ta.value;
       }
       // Edits made inside a conversation belong to it; edits made on the ask page go with
-      // the next question.
-      state.pendingFor = !$('run-view').hidden && state.conv ? state.conv.id : null;
+      // the next question, and only with it.
+      state.pendingFor = !$('run-view').hidden && state.conv ? state.conv.id : 'ask';
       paintPending();
       $('instr-dialog').close();
     }));
@@ -835,7 +844,7 @@ function openInstrView(stepId, turnId) {
   const turns = step.turns;
   if (turns.length) {
     const pick = el('div', 'instr-pick');
-    const label = el('label', null, 'Exactly what was sent to ');
+    const label = el('label', null, 'Exactly what was prepared and sent to ');
     const sel = el('select');
     sel.id = 'instr-seat';
     label.htmlFor = sel.id;
@@ -847,6 +856,9 @@ function openInstrView(stepId, turnId) {
       msgs.textContent = '';
       const t = turns.find(x => x.id === sel.value);
       const names = { system: 'Standing instructions', user: 'Sent to the model', assistant: 'Its own earlier answer' };
+      const noEvidence = !t.pending && !t.ok && !(t.text || '').trim() && !(t.meta && t.meta.http === 200);
+      if (noEvidence) msgs.appendChild(el('p', 'instr-hint', `No answer came back from ${E.SEAT[t.seat].short}, ` +
+        'so this may not have reached OpenRouter. It is what the page prepared to send.'));
       for (const m of E.sentTo(state.conv, k, t)) {
         const box = el('div', `instr-msg role-${m.role}`);
         box.append(el('span', 'instr-role', names[m.role] || m.role), scrollPre(m.content, names[m.role] || m.role));
@@ -972,9 +984,10 @@ async function initHistory() {
   }
   fillAskPicker();
   $('private').checked = state.private;
-  $('private').disabled = !state.historyOk;
+  $('private').disabled = !state.historyOk;      // enabled only now that the setting is known
   $('hist-where').textContent = state.historyOk
-    ? 'Saved in this browser only, and never uploaded. Private keeps a conversation out of history.'
+    ? 'Saved in this browser only; nothing goes to Tandem Works. Continuing one sends it to OpenRouter, like ' +
+      'every step. Private keeps a conversation out of history.'
     : 'This browser is not keeping history (a private window, or storage is switched off). ' +
       'Export keeps a copy.';
   await renderHistory();
@@ -995,16 +1008,23 @@ function persist(conv) {
       persist.asked = true;
       navigator.storage.persisted().then(p => p || navigator.storage.persist()).catch(() => {});
     }
-  }).catch(e => {
-    // Stop saving this copy, and say why, once per conversation. A copy that another tab
-    // has continued or deleted is never written over: that would undo the other tab.
-    if (conv.unsaved) return;
-    conv.unsaved = e.conflict || 'failed';
-    const why = e.conflict === 'deleted' ? 'It was deleted from the history in another tab.'
-      : e.conflict === 'changed' ? 'It was continued in another tab; reopen it from the history to see that.'
-      : 'This browser would not store it (storage may be full).';
-    if (state.conv === conv) {
-      notice(`<b>This conversation is no longer being saved.</b> ${E.esc(why)} Export keeps a copy of what is on this page.`);
+  }).then(() => { delete conv.saveFailed; }, e => {
+    // A copy that another tab has continued or deleted is never written over (that would
+    // undo the other tab): saving this copy stops, and the page says why. Any other failure
+    // is tried again at the next save, and reported once.
+    if (e.conflict) {
+      if (conv.unsaved) return;
+      conv.unsaved = e.conflict;
+      const why = e.conflict === 'deleted' ? 'It was deleted from the history in another tab.'
+        : 'It was continued in another tab; reopen it from the history to see that.';
+      if (state.conv === conv) notice(`<b>This conversation is no longer being saved.</b> ${E.esc(why)} Export keeps a copy of what is on this page.`);
+      return;
+    }
+    conv.saveFailed = true;
+    if (!conv.saveWarned && state.conv === conv) {
+      conv.saveWarned = true;
+      notice('<b>This browser would not store the latest part of this conversation</b> (storage may be full). ' +
+        'It will try again at the next answer; Export keeps a copy.');
     }
   }).finally(() => { savesPending--; });
   return saving;
@@ -1075,10 +1095,17 @@ async function deleteConversation(it) {
   if (state.busy && state.conv && state.conv.id === it.id) return;
   if (!confirm(`Delete “${it.title}”? It is removed from this browser and cannot be brought back.`)) return;
   await saving;
+  const gone = await state.store.read(it.id);
   try { await state.store.remove(it.id); }
   catch (_) { $('hist-msg').textContent = 'That conversation could not be deleted.'; renderHistory(); return; }
+  if (gone) clearQuestionOf(gone.question);
   if (state.conv && state.conv.id === it.id && !state.busy) forgetOpen();
   renderHistory();
+}
+
+/** Leaving a private conversation, or deleting one, takes its question out of the ask box. */
+function clearQuestionOf(question) {
+  if (question && $('question').value.trim() === question.trim()) $('question').value = '';
 }
 
 /** The open conversation is gone: take it off the screen, question included, so the next
@@ -1098,10 +1125,14 @@ async function deleteAll() {
   if (state.busy) return;
   if (!confirm('Delete every saved conversation from this browser? This cannot be undone. ' +
     'Export first if you want a copy.')) return;
+  const open = state.conv;
+  const questions = [];
+  for (const it of await state.store.list()) { const c = await state.store.read(it.id); if (c) questions.push(c.question); }
   await saving;
   try { await state.store.removeAll(); }
   catch (_) { $('hist-msg').textContent = 'Not everything could be deleted. What is still here is listed.'; }
-  if (state.conv && !state.conv.private && !(await state.store.read(state.conv.id))) forgetOpen();
+  questions.forEach(clearQuestionOf);
+  if (open && state.conv === open && !open.private && !state.busy && !(await state.store.read(open.id))) forgetOpen();
   renderHistory();
 }
 
@@ -1120,8 +1151,9 @@ async function openConversation(id) {
   const conv = raw && H.sanitizeConversation(raw, E, info);
   if (!conv) { alert('This conversation could not be opened.'); return; }
   state.conv = conv;
-  state.pending = {};
-  state.pendingFor = null;
+  // Edits waiting for another conversation do not follow into this one; edits made on the
+  // ask page keep waiting for the next question.
+  if (state.pendingFor && state.pendingFor !== 'ask') { state.pending = {}; state.pendingFor = null; }
   paintPending();
   closeHistory();
   showView('run');
@@ -1135,7 +1167,8 @@ async function openConversation(id) {
   paintNext();
   setKeepable();
   paintPrivate();
-  if (info.interrupted) persist(conv);   // record the interruption, and nothing else
+  // Opening never writes: another tab may still be answering this conversation, and an
+  // interruption is worked out again on every open anyway.
   $('run-question').focus();
   renderHistory();
 }
@@ -1228,6 +1261,7 @@ async function importFile(file) {
     say(bits.join(' '));
     renderHistory();
   }
+  if (got.settings && got.settings.synthesizer && !state.synthPick) rememberSynth(got.settings.synthesizer);
   // Saved instructions in the file are someone's wording for every future question: offered,
   // shown, and used only if the user says so.
   const ins = got.settings && got.settings.instructions;
@@ -1238,8 +1272,11 @@ async function importFile(file) {
       const list = Object.keys(ins).map(k => keyTitle(k)).join('\n• ');
       if (!confirm(`Replace your saved instructions with the file's wording for:\n• ${list}\n\nYou can see and reset ` +
         'them in Instructions.')) return;
+      const before = state.defaults;
       state.defaults = Object.assign({}, ins);
-      say((await saveDefaults()) ? 'The file\'s instructions are now your defaults.' : 'This browser would not save them.');
+      if (await saveDefaults()) { say('The file\'s instructions are now your defaults.'); return; }
+      state.defaults = before;
+      say('This browser would not save them, so they are not in use.');
     });
     const m = $('hist-msg');
     m.append(document.createTextNode(' The file also has saved instructions. '), b);
@@ -1379,17 +1416,18 @@ function loadPrefs() {
 function showView(name) {
   // Leaving a conversation for the ask page leaves its edits for the next step behind:
   // they belonged to that conversation, by whichever route the ask page is reached.
-  if (name === 'ask' && state.pendingFor) {
+  if (name === 'ask' && state.pendingFor && state.pendingFor !== 'ask') {
     state.pending = {};
     state.pendingFor = null;
-    paintPending();
   }
   for (const v of ['ask', 'run', 'how']) $(v + '-view').hidden = (v !== name);
+  paintPending();
   window.scrollTo({ top: 0, behavior: 'auto' });
 }
 
 /* -------------------------------------------------------------- wiring ---- */
 function wireHistory() {
+  $('private').disabled = true;                   // until initHistory has read the saved setting
   $('open-history').addEventListener('click', () =>
     (document.body.classList.contains('history-open') ? closeHistory() : openHistory()));
   $('hist-close').addEventListener('click', closeHistory);
@@ -1397,6 +1435,7 @@ function wireHistory() {
   addEventListener('keydown', e => { if (e.key === 'Escape') closeHistory(); });
   $('hist-new').addEventListener('click', () => {
     if (state.controller && state.busy) return;
+    if (state.conv && state.conv.private) clearQuestionOf(state.conv.question);
     state.pending = {};
     paintPending();
     closeHistory();
@@ -1411,7 +1450,7 @@ function wireHistory() {
     delete conv.unsaved;
     await persist(conv);
     // The private mark and its Save button stay until the conversation is really stored.
-    if (conv.unsaved) conv.private = true;
+    if (conv.unsaved || conv.saveFailed) conv.private = true;
     paintPrivate();
     renderHistory();
   });
@@ -1512,7 +1551,7 @@ function init() {
     const text = $('say').value.trim();
     if (!text) { $('say').focus(); return; }
     doStep({ kind: 'room', text, note: NOTES.room }).then(step => {
-      if (answered(step)) { $('say').value = ''; paintNext(); }
+      if (step && E.received(step)) { $('say').value = ''; paintNext(); }
     });
   };
   $('do-room').addEventListener('click', sendRoom);
@@ -1536,11 +1575,9 @@ function init() {
   $('restart').addEventListener('click', () => {
     if (state.controller) state.controller.abort();
     // A private question does not wait on the ask page to be asked again, and saved.
-    if (state.conv && state.conv.private && $('question').value.trim() === state.conv.question) $('question').value = '';
+    if (state.conv && state.conv.private) clearQuestionOf(state.conv.question);
     // An edit for the next step belonged to the conversation being left; it does not follow
-    // into a new one. Saved defaults do.
-    state.pending = {};
-    paintPending();
+    // into a new one. Saved defaults do. (showView clears it.)
     showView('ask');
     $('question').focus();
   });
