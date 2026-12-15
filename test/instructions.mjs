@@ -71,7 +71,7 @@ await test('No wording change can break blindness or failure exclusion (C8)', as
   const script = c => (c.model.startsWith('x-ai/') && c.perModel === 1) ? { text: 'FAILED-GROK', finish: 'length' } : defaultScript(c);
   const { stub, step, conv } = room(script);
   // Every placeholder a user could reach for, in every wording a blind model can be sent.
-  const greedy = '{other answers} {who else was} {it or each of them} {room} {you} {conversation} {roster} {message} {question}';
+  const greedy = '{other answers} {who else was} {it or each of them} {room} {you} {conversation} {roster} {message} {question} {absent} {date} {note}';
   const instructions = { blind: greedy, ask: greedy, room_message: greedy, reply: greedy, 'restate, blind': greedy };
   await step({ kind: 'ask', instructions });
   await step({ kind: 'room', text: 'more?', instructions });
@@ -207,6 +207,18 @@ await test('A first-sight Revise whose wording drops {other answers} still shows
   const gpt = stub.calls.slice(n).find(c => c.model.startsWith('openai/'));
   check(gpt.body.messages[0].content.includes('one of several AI models'), 'GPT saw answers under the blind prompt');
   check(last(gpt).startsWith('Rewrite it.\n\n--- Claude (Anthropic) said ---'), JSON.stringify(last(gpt).slice(0, 80)));
+  for (const t of conv.steps.slice(0, 2).flatMap(st => st.turns).filter(t => t.ok && t.seat === 'opus')) {
+    check(last(gpt).includes(t.text.trim()), `GPT's first sight was missing Claude's turn ${t.id}`);
+  }
+  // And after a failed reveal, the model stays blind for its next message to the room.
+  const m = stub.calls.length;
+  const s2 = room(c => (c.model.startsWith('openai/') && c.perModel === 2) ? { status: 502 } : defaultScript(c), ['opus', 'sol']);
+  await s2.step({ kind: 'ask' });
+  await s2.step({ kind: 'revise', instructions: { 'revise, first sight': 'Rewrite it.' } });   // GPT's reveal fails
+  await s2.step({ kind: 'room', text: 'one more question' });
+  const g2 = s2.stub.calls.filter(c => c.model.startsWith('openai/')).pop();
+  check(g2.body.messages[0].content.startsWith('Today is ') && last(g2) === 'one more question', 'a failed reveal still revealed the room');
+  check(m >= 0, 'unused');
 });
 
 await test('Closing word is offered once a model has seen the room, and only such models take part (F11)', async () => {

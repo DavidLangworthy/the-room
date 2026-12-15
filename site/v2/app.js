@@ -39,8 +39,8 @@ const NOTES = {
   exchange: E.DIRECTED[3].note,
   revise: 'Each model reads what the others have said since it last looked and rewrites its own ' +
           'answer. The earlier answers stay where they are.',
-  room: 'Every model answered your message alone. None of them sees another\'s reply until the ' +
-        'next cross review or revise.',
+  room: 'Your message went to every model, and each answers it alone. None of them sees another\'s ' +
+        'reply until the next cross review or revise.',
 };
 
 const VERBS = {
@@ -206,7 +206,8 @@ function afterStep(step) {
   const host = stepEls.get(step.id);
   if (host && host.said && !step.turns.some(t => t.pending) && !E.received(step)) {
     host.said.classList.add('unreceived');
-    host.said.firstChild.appendChild(document.createTextNode(step.kind === 'room' ? ' — not received by any model' : ' — not received'));
+    host.said.firstChild.appendChild(document.createTextNode(step.kind === 'room'
+      ? ' — no model answered; left out of the conversation' : ' — no answer; left out of the conversation'));
   }
   if (step.stopped) return;
   const failed = step.turns.filter(t => !t.ok);
@@ -216,8 +217,8 @@ function afterStep(step) {
   const names = failed.map(t => E.esc(E.SEAT[t.seat].short));
   const diag = '<button class="linkish diag" type="button">Copy diagnostics</button>';
   if ((step.kind === 'reply' || step.kind === 'room') && !E.received(step)) {
-    notice(`<b>No model received this message.</b> It is not part of the conversation; your words are ` +
-      `still in the box to send again. ${diag}`, where);
+    notice(`<b>No model answered this message.</b> It is left out of what the models see next; your ` +
+      `words are still in the box to send again. ${diag}`, where);
   } else if (step.kind === 'synth' || step.kind === 'reply') {
     notice(`<b>${names[0]} did not answer.</b> You can try the step again. ${diag}`, where);
   } else if (ok > 0) {
@@ -356,7 +357,7 @@ async function doStep(spec) {
   paintNext(); setKeepable();
   // The wording for this step: the user's edits for the next step, over their saved
   // defaults (C4). One action, one use: the edits go with this step and are cleared now.
-  const edits = takePending();
+  const edits = takePending(spec.kind === 'ask' ? 'ask' : state.conv.id);
   spec = Object.assign({}, spec, { instructions: Object.assign(nextDefaults(), edits) });
   let step;
   try {
@@ -372,10 +373,14 @@ async function doStep(spec) {
  *  again; edits for the next step were used by this attempt (C4: that step alone). */
 const answered = step => !!step && step.turns.some(t => t.ok);
 
-/** Take the edits for the next step, leaving none pending. */
-function takePending() {
+/** Take the edits for the next step, leaving none pending. Edits are tied to where they
+ *  were made: a conversation, or the ask page (for the next question). Edits made for one
+ *  are never sent in the other. */
+function takePending(where) {
+  if ((state.pendingFor || 'ask') !== where) return {};
   const out = state.pending;
   state.pending = {};
+  state.pendingFor = null;
   paintPending();
   return out;
 }
@@ -464,7 +469,7 @@ async function start() {
     };
     // Saved defaults go with every round; an edit for the next step goes with the first
     // round that sends that wording (runDirected), and is cleared as the run starts.
-    const edits = takePending();
+    const edits = takePending('ask');
     outcome = await E.runDirected(state.conv, h, $('synth-ask').value, kind => {
       if (prev) { afterStep(prev); prev = null; }
       if (kind === 'short') {
@@ -594,8 +599,9 @@ async function saveDefaults() {
 
 function paintPending() {
   const on = !!Object.keys(state.pending).length;
-  $('pending').hidden = !on;
-  $('pending-ask').hidden = !on;
+  const where = state.pendingFor || 'ask';
+  $('pending').hidden = !on || !state.conv || where !== state.conv.id;
+  $('pending-ask').hidden = !on || where !== 'ask';
 }
 
 
@@ -610,7 +616,8 @@ function openInstrEdit() {
   body.append(h,
     el('p', 'dlg-note', 'What the models are told around your question and your messages. Your own ' +
       'words, and the other answers a step exists to show, are always sent. An edit goes with the next ' +
-      'step you take (in Directed, the whole run) unless you save it as your default. Words in braces, ' +
+      'step you take (in Directed, the first round that uses that wording) unless you save it as your ' +
+      'default. Words in braces, ' +
       'like {other answers}, are filled in for you.'));
   const problem = el('p', 'instr-warn');
   problem.setAttribute('role', 'alert');
@@ -716,8 +723,8 @@ function openInstrEdit() {
         if (ta.value === base) delete state.pending[k]; else state.pending[k] = ta.value;
       }
       // Edits made inside a conversation belong to it; edits made on the ask page go with
-      // the next question.
-      state.pendingFor = !$('run-view').hidden && state.conv ? state.conv.id : null;
+      // the next question, and only with it.
+      state.pendingFor = !$('run-view').hidden && state.conv ? state.conv.id : 'ask';
       paintPending();
       $('instr-dialog').close();
     }));
@@ -769,7 +776,7 @@ function openInstrView(stepId, turnId) {
   const turns = step.turns;
   if (turns.length) {
     const pick = el('div', 'instr-pick');
-    const label = el('label', null, 'Exactly what was sent to ');
+    const label = el('label', null, 'Exactly what was prepared and sent to ');
     const sel = el('select');
     sel.id = 'instr-seat';
     label.htmlFor = sel.id;
@@ -781,6 +788,9 @@ function openInstrView(stepId, turnId) {
       msgs.textContent = '';
       const t = turns.find(x => x.id === sel.value);
       const names = { system: 'Standing instructions', user: 'Sent to the model', assistant: 'Its own earlier answer' };
+      const noEvidence = !t.pending && !t.ok && !(t.text || '').trim() && !(t.meta && t.meta.http === 200);
+      if (noEvidence) msgs.appendChild(el('p', 'instr-hint', `No answer came back from ${E.SEAT[t.seat].short}, ` +
+        'so this may not have reached OpenRouter. It is what the page prepared to send.'));
       for (const m of E.sentTo(state.conv, k, t)) {
         const box = el('div', `instr-msg role-${m.role}`);
         box.append(el('span', 'instr-role', names[m.role] || m.role), scrollPre(m.content, names[m.role] || m.role));
@@ -985,8 +995,9 @@ async function openConversation(id) {
   const conv = raw && H.sanitizeConversation(raw, E, info);
   if (!conv) { alert('This conversation could not be opened.'); return; }
   state.conv = conv;
-  state.pending = {};
-  state.pendingFor = null;
+  // Edits waiting for another conversation do not follow into this one; edits made on the
+  // ask page keep waiting for the next question.
+  if (state.pendingFor && state.pendingFor !== 'ask') { state.pending = {}; state.pendingFor = null; }
   paintPending();
   closeHistory();
   showView('run');
@@ -1242,12 +1253,12 @@ function loadPrefs() {
 function showView(name) {
   // Leaving a conversation for the ask page leaves its edits for the next step behind:
   // they belonged to that conversation, by whichever route the ask page is reached.
-  if (name === 'ask' && state.pendingFor) {
+  if (name === 'ask' && state.pendingFor && state.pendingFor !== 'ask') {
     state.pending = {};
     state.pendingFor = null;
-    paintPending();
   }
   for (const v of ['ask', 'run', 'how']) $(v + '-view').hidden = (v !== name);
+  paintPending();
   window.scrollTo({ top: 0, behavior: 'auto' });
 }
 
@@ -1370,7 +1381,7 @@ function init() {
     const text = $('say').value.trim();
     if (!text) { $('say').focus(); return; }
     doStep({ kind: 'room', text, note: NOTES.room }).then(step => {
-      if (answered(step)) { $('say').value = ''; paintNext(); }
+      if (step && E.received(step)) { $('say').value = ''; paintNext(); }
     });
   };
   $('do-room').addEventListener('click', sendRoom);
@@ -1396,9 +1407,7 @@ function init() {
     // A private question does not wait on the ask page to be asked again, and saved.
     if (state.conv && state.conv.private && $('question').value.trim() === state.conv.question) $('question').value = '';
     // An edit for the next step belonged to the conversation being left; it does not follow
-    // into a new one. Saved defaults do.
-    state.pending = {};
-    paintPending();
+    // into a new one. Saved defaults do. (showView clears it.)
     showView('ask');
     $('question').focus();
   });
