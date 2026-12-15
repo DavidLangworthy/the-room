@@ -258,7 +258,7 @@ function planStep(conv, spec) {
   const idx = itemIndex(conv);
   const ask = askStep(conv);
   const step = {
-    id: nextId(conv, 's'),
+    id: spec.id || nextId(conv, 's'),     // an id is given only when a record is re-checked
     kind: spec.kind,
     name: spec.name || STEP_NAMES[spec.kind],
     note: spec.note || '',
@@ -266,6 +266,7 @@ function planStep(conv, spec) {
     seat: spec.seat || null,          // reply: who it was for. synth: who wrote it.
     parent: spec.parent || null,      // reply: the answer its thread hangs under
     instruction: spec.instruction || null,
+    revealedOnly: !!spec.revealedOnly,
     // The user's note for this step (C9). Only steps that send an instruction take one.
     userNote: ['review', 'revise', 'synth'].includes(spec.kind) && spec.userNote ? String(spec.userNote) : '',
     started: new Date().toISOString(),
@@ -547,7 +548,8 @@ async function streamOne(model, messages, onDelta, signal, key) {
     if (!res.ok) {
       let detail = `HTTP ${res.status}`;
       try {
-        const body = await res.text();
+        let body = await res.text();
+        if (key && key.length >= 8) body = body.split(key).join('[your key]');   // before it is shortened
         meta.errorBody = body.slice(0, 1500);
         const j = JSON.parse(body);
         if (j.error) {

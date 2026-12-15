@@ -304,3 +304,27 @@ Release 2 merges after this pass; Astra's four passes are recorded above.
 - **Drawer (F21), download (F23).** The page behind the drawer is inert while it is open and
   focus returns to History; Escape while renaming cancels the rename only. The downloaded file
   no longer leaves room for a history panel it does not have.
+
+### Narrow check of release 3's fixes: frames are worked out again, never trusted
+Astra's narrow check said hold: 10 resolved, 14 not, five regressions, and it reproduced A6/A7
+breaches with crafted import files plus a start-up privacy gap. The import breaches all came
+from trusting a file's record of what each model was shown. So that record is no longer read
+from a file at all: **on import and on every reopen, each turn's frame is worked out again by
+the same planning the live page uses** (`recheckFrames`, with `planStep` taking the record's own
+step ids). A genuine record comes back exactly as it was (tested); a tampered one is corrected,
+or refused if a turn could not have happened (a reply answered by two models). Also:
+- A turn counts as answered only with the live page's evidence, a finish reason included.
+- Ids up to nine digits; a file whose counter leaves no room is refused; revisions are bounded.
+- A wording too long, or repeating a placeholder more than three times, refuses the file.
+- The key is cut out of an error body before it is shortened, so no part of it survives.
+- The Private switch is disabled until the saved setting is read.
+- Opening a conversation never writes (another tab may still be answering it).
+- A failed save is retried at the next answer, not given up on; only a conflict with another
+  tab stops saving. "Your move" waits until nothing is left to save.
+- Deleting a conversation, or Delete all, takes its question out of the ask box; Delete all
+  forgets only the conversation open when it was confirmed.
+- Imported defaults that this browser will not keep are not used; a fresh profile takes the
+  file's synthesizer. The panel no longer says "never uploaded" without qualification.
+Accepted, recorded: restoring a deleted conversation from an older backup gives it a revision
+above the deletion, so a later edit made elsewhere at a lower revision is not preferred over it
+(F7 edge); Export all has no cap below Import's 20,000 conversations (F16 edge).

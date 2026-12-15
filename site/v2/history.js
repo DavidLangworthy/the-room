@@ -185,7 +185,7 @@ const str = (v, max = LIMIT) => (typeof v === 'string' && v.length <= max ? v : 
 const tooLong = (v, max = LIMIT) => typeof v === 'string' && v.length > max;
 const isoOk = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(v) ? v : '';
 const num0 = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-const idOk = (v, prefix) => typeof v === 'string' && new RegExp(`^${prefix}\\d{1,7}$`).test(v);
+const idOk = (v, prefix) => typeof v === 'string' && new RegExp(`^${prefix}\\d{1,9}$`).test(v);
 
 function sanitizeMeta(m) {
   if (!m || typeof m !== 'object' || Array.isArray(m)) return null;
@@ -228,7 +228,7 @@ function sanitizeConversation(raw, E, info = {}) {
     format: E.FORMAT, id: raw.id, created: isoOk(raw.created), question: raw.question,
     date: str(raw.date, 200), mode: raw.mode === 'directed' ? 'directed' : 'converse', team,
     models: {}, steps: [], seq: 0, title: str(raw.title, 400) || titleFor(raw.question),
-    rev: Number.isInteger(raw.rev) && raw.rev > 0 ? raw.rev : 0, updated: isoOk(raw.updated),
+    rev: Number.isInteger(raw.rev) && raw.rev > 0 && raw.rev < 1e9 ? raw.rev : 0, updated: isoOk(raw.updated),
   };
   for (const id of team) conv.models[id] = str(raw.models && raw.models[id], 200) || E.SEAT[id].model;
   const ids = new Set();
@@ -253,9 +253,16 @@ function sanitizeConversation(raw, E, info = {}) {
     };
     if ((s.kind === 'reply' || s.kind === 'synth') && !step.seat) return null;
     if (s.stopped === true) step.stopped = true;
+    if (s.revealedOnly === true && s.kind === 'review') step.revealedOnly = true;
     if (s.sent && typeof s.sent === 'object' && !Array.isArray(s.sent)) {
       step.sent = {};
-      for (const [k, v] of Object.entries(s.sent)) if (keyOk(k) && typeof v === 'string' && !tooLong(v)) step.sent[k] = v;
+      for (const [k, v] of Object.entries(s.sent)) {
+        if (!keyOk(k) || typeof v !== 'string') continue;
+        // A wording too long, or one that would repeat inserted material many times over, is
+        // not something the page writes: refuse the file rather than send it.
+        if (tooLong(v) || placeholderRepeats(v) > 3) return null;
+        step.sent[k] = v;
+      }
     }
     let interrupted = false;
     const seatsHere = new Set();
@@ -281,9 +288,10 @@ function sanitizeConversation(raw, E, info = {}) {
         id: t.id, seat: t.seat, model: str(t.model, 200) || E.SEAT[t.seat].model,
         frame: { prompt: f.prompt, shown: frameShown, restated },
         text,
-        // A turn counts as answered only with the same evidence the live page requires.
-        ok: t.ok === true && !!meta && meta.ok === true && !!text.trim() && !meta.error &&
-            !FAILED_FINISHES.includes(meta.finish),
+        // A turn counts as answered only with the same evidence the live page requires: text,
+        // a finish reason that is not a failure, no error, and not stopped.
+        ok: t.ok === true && !!meta && meta.ok === true && !!text.trim() && !meta.error && !meta.aborted &&
+            typeof meta.finish === 'string' && !FAILED_FINISHES.includes(meta.finish),
         meta,
       };
       // A turn still in flight when the tab closed never finished: it is a failure (A7).
@@ -307,9 +315,40 @@ function sanitizeConversation(raw, E, info = {}) {
   // Every reference must point at something in this conversation.
   const turnIds = new Set(conv.steps.flatMap(s => s.turns.map(t => t.id)));
   for (const s of conv.steps) if (s.kind === 'reply' && !turnIds.has(s.parent)) return null;
-  // The id counter comes from the ids themselves, never from the file.
+  // The id counter comes from the ids themselves, never from the file, and must leave room.
+  if (seq >= 1e8) return null;
   conv.seq = seq;
-  return conv;
+  // What each model was shown is never taken from the file: it is worked out again, step by
+  // step, by the same planning the live page uses. A file that claims something else is
+  // corrected; one whose turns could not have happened is refused. So a reopened or imported
+  // conversation keeps blindness (A6) and failure exclusion (A7) whatever the file says.
+  return recheckFrames(conv, E);
+}
+
+function placeholderRepeats(tpl) {
+  const counts = {};
+  let most = 0;
+  for (const m of String(tpl).matchAll(/\{([a-z][a-z ]*)\}/g)) most = Math.max(most, counts[m[1]] = (counts[m[1]] || 0) + 1);
+  return most;
+}
+
+function recheckFrames(conv, E) {
+  const built = Object.assign({}, conv, { steps: [] });
+  for (const st of conv.steps) {
+    const probe = structuredClone(built);
+    const { sends } = E.planStep(probe, {
+      id: st.id, kind: st.kind, text: st.text, seat: st.seat, parent: st.parent,
+      instruction: st.instruction, revealedOnly: st.revealedOnly, userNote: st.userNote,
+      instructions: st.sent || {}, name: st.name, note: st.note,
+    });
+    const planned = Object.fromEntries(sends.map(x => [x.seat, x.frame]));
+    for (const t of st.turns) {
+      if (!planned[t.seat]) return null;          // this model could not have been asked here
+      t.frame = planned[t.seat];
+    }
+    built.steps.push(st);
+  }
+  return built;
 }
 
 function ownTurn(conv, id, seat) {
@@ -512,9 +551,11 @@ async function importZip(bytes, E) {
         const settings = {};
         if (s.instructions && typeof s.instructions === 'object') {
           settings.instructions = {};
-          for (const [k, v] of Object.entries(s.instructions)) if (k in E.BUILTIN && typeof v === 'string') settings.instructions[k] = v.slice(0, 40000);
+          for (const [k, v] of Object.entries(s.instructions)) {
+            if (Object.hasOwn(E.BUILTIN, k) && typeof v === 'string' && !tooLong(v) && placeholderRepeats(v) <= 3) settings.instructions[k] = v;
+          }
         }
-        if (E.SEAT[s.synthesizer]) settings.synthesizer = s.synthesizer;
+        if (typeof s.synthesizer === 'string' && Object.hasOwn(E.SEAT, s.synthesizer)) settings.synthesizer = s.synthesizer;
         out.settings = settings;
       } catch (_) { /* a damaged settings file is skipped; conversations still import */ }
     }

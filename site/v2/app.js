@@ -405,7 +405,9 @@ function finishWork(stopped) {
   if (conv && !conv.private && state.historyOk) {
     $('stage-now').textContent = 'saving…';
     persist(conv).then(() => {
-      if (state.conv === conv && !state.busy) $('stage-now').textContent = done;
+      if (state.conv === conv && !state.busy) {
+        $('stage-now').textContent = savesPending > 0 ? 'saving…' : conv.saveFailed ? 'not saved' : done;
+      }
       renderHistory();
     });
   } else {
@@ -853,9 +855,10 @@ async function initHistory() {
   }
   fillAskPicker();
   $('private').checked = state.private;
-  $('private').disabled = !state.historyOk;
+  $('private').disabled = !state.historyOk;      // enabled only now that the setting is known
   $('hist-where').textContent = state.historyOk
-    ? 'Saved in this browser only, and never uploaded. Private keeps a conversation out of history.'
+    ? 'Saved in this browser only; nothing goes to Tandem Works. Continuing one sends it to OpenRouter, like ' +
+      'every step. Private keeps a conversation out of history.'
     : 'This browser is not keeping history (a private window, or storage is switched off). ' +
       'Export keeps a copy.';
   await renderHistory();
@@ -870,16 +873,23 @@ function persist(conv) {
   savesPending++;
   saving = saving.then(() => (conv.unsaved ? null : state.store.write(conv))).then(() => {
     if (firstSave) renderHistory();
-  }).catch(e => {
-    // Stop saving this copy, and say why, once per conversation. A copy that another tab
-    // has continued or deleted is never written over: that would undo the other tab.
-    if (conv.unsaved) return;
-    conv.unsaved = e.conflict || 'failed';
-    const why = e.conflict === 'deleted' ? 'It was deleted from the history in another tab.'
-      : e.conflict === 'changed' ? 'It was continued in another tab; reopen it from the history to see that.'
-      : 'This browser would not store it (storage may be full).';
-    if (state.conv === conv) {
-      notice(`<b>This conversation is no longer being saved.</b> ${E.esc(why)} Export keeps a copy of what is on this page.`);
+  }).then(() => { delete conv.saveFailed; }, e => {
+    // A copy that another tab has continued or deleted is never written over (that would
+    // undo the other tab): saving this copy stops, and the page says why. Any other failure
+    // is tried again at the next save, and reported once.
+    if (e.conflict) {
+      if (conv.unsaved) return;
+      conv.unsaved = e.conflict;
+      const why = e.conflict === 'deleted' ? 'It was deleted from the history in another tab.'
+        : 'It was continued in another tab; reopen it from the history to see that.';
+      if (state.conv === conv) notice(`<b>This conversation is no longer being saved.</b> ${E.esc(why)} Export keeps a copy of what is on this page.`);
+      return;
+    }
+    conv.saveFailed = true;
+    if (!conv.saveWarned && state.conv === conv) {
+      conv.saveWarned = true;
+      notice('<b>This browser would not store the latest part of this conversation</b> (storage may be full). ' +
+        'It will try again at the next answer; Export keeps a copy.');
     }
   }).finally(() => { savesPending--; });
   return saving;
@@ -950,10 +960,17 @@ async function deleteConversation(it) {
   if (state.busy && state.conv && state.conv.id === it.id) return;
   if (!confirm(`Delete “${it.title}”? It is removed from this browser and cannot be brought back.`)) return;
   await saving;
+  const gone = await state.store.read(it.id);
   try { await state.store.remove(it.id); }
   catch (_) { $('hist-msg').textContent = 'That conversation could not be deleted.'; renderHistory(); return; }
+  if (gone) clearQuestionOf(gone.question);
   if (state.conv && state.conv.id === it.id && !state.busy) forgetOpen();
   renderHistory();
+}
+
+/** Leaving a private conversation, or deleting one, takes its question out of the ask box. */
+function clearQuestionOf(question) {
+  if (question && $('question').value.trim() === question.trim()) $('question').value = '';
 }
 
 /** The open conversation is gone: take it off the screen, question included, so the next
@@ -973,10 +990,14 @@ async function deleteAll() {
   if (state.busy) return;
   if (!confirm('Delete every saved conversation from this browser? This cannot be undone. ' +
     'Export first if you want a copy.')) return;
+  const open = state.conv;
+  const questions = [];
+  for (const it of await state.store.list()) { const c = await state.store.read(it.id); if (c) questions.push(c.question); }
   await saving;
   try { await state.store.removeAll(); }
   catch (_) { $('hist-msg').textContent = 'Not everything could be deleted. What is still here is listed.'; }
-  if (state.conv && !state.conv.private && !(await state.store.read(state.conv.id))) forgetOpen();
+  questions.forEach(clearQuestionOf);
+  if (open && state.conv === open && !open.private && !state.busy && !(await state.store.read(open.id))) forgetOpen();
   renderHistory();
 }
 
@@ -1011,7 +1032,8 @@ async function openConversation(id) {
   paintNext();
   setKeepable();
   paintPrivate();
-  if (info.interrupted) persist(conv);   // record the interruption, and nothing else
+  // Opening never writes: another tab may still be answering this conversation, and an
+  // interruption is worked out again on every open anyway.
   $('run-question').focus();
   renderHistory();
 }
@@ -1104,6 +1126,7 @@ async function importFile(file) {
     say(bits.join(' '));
     renderHistory();
   }
+  if (got.settings && got.settings.synthesizer && !state.synthPick) rememberSynth(got.settings.synthesizer);
   // Saved instructions in the file are someone's wording for every future question: offered,
   // shown, and used only if the user says so.
   const ins = got.settings && got.settings.instructions;
@@ -1114,8 +1137,11 @@ async function importFile(file) {
       const list = Object.keys(ins).map(k => keyTitle(k)).join('\n• ');
       if (!confirm(`Replace your saved instructions with the file's wording for:\n• ${list}\n\nYou can see and reset ` +
         'them in Instructions.')) return;
+      const before = state.defaults;
       state.defaults = Object.assign({}, ins);
-      say((await saveDefaults()) ? 'The file\'s instructions are now your defaults.' : 'This browser would not save them.');
+      if (await saveDefaults()) { say('The file\'s instructions are now your defaults.'); return; }
+      state.defaults = before;
+      say('This browser would not save them, so they are not in use.');
     });
     const m = $('hist-msg');
     m.append(document.createTextNode(' The file also has saved instructions. '), b);
@@ -1264,6 +1290,7 @@ function showView(name) {
 
 /* -------------------------------------------------------------- wiring ---- */
 function wireHistory() {
+  $('private').disabled = true;                   // until initHistory has read the saved setting
   $('open-history').addEventListener('click', () =>
     (document.body.classList.contains('history-open') ? closeHistory() : openHistory()));
   $('hist-close').addEventListener('click', closeHistory);
@@ -1271,6 +1298,7 @@ function wireHistory() {
   addEventListener('keydown', e => { if (e.key === 'Escape') closeHistory(); });
   $('hist-new').addEventListener('click', () => {
     if (state.controller && state.busy) return;
+    if (state.conv && state.conv.private) clearQuestionOf(state.conv.question);
     state.pending = {};
     paintPending();
     closeHistory();
@@ -1285,7 +1313,7 @@ function wireHistory() {
     delete conv.unsaved;
     await persist(conv);
     // The private mark and its Save button stay until the conversation is really stored.
-    if (conv.unsaved) conv.private = true;
+    if (conv.unsaved || conv.saveFailed) conv.private = true;
     paintPrivate();
     renderHistory();
   });
@@ -1405,7 +1433,7 @@ function init() {
   $('restart').addEventListener('click', () => {
     if (state.controller) state.controller.abort();
     // A private question does not wait on the ask page to be asked again, and saved.
-    if (state.conv && state.conv.private && $('question').value.trim() === state.conv.question) $('question').value = '';
+    if (state.conv && state.conv.private) clearQuestionOf(state.conv.question);
     // An edit for the next step belonged to the conversation being left; it does not follow
     // into a new one. Saved defaults do. (showView clears it.)
     showView('ask');
