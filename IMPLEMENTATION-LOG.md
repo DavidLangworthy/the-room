@@ -95,7 +95,32 @@ fails on the reviewed code (except F8, which strengthened a test of behaviour th
   argument only if one ran. **F13** only the synthesis's last line is its confidence.
   **F15** Save as PDF and Download work for any conversation with a step in it.
 
-### Open decisions built to the doc's recommendation
+### Open decisions built to the doc's recommendation (release 1)
 - Other models read a reply thread at the next cross review or revise (B4).
 - One instruction per step, the same for every model.
 - A follow-up to the room is answered by each model alone (A4).
+
+## Release 2: instructions (requirements C1–C9)
+
+- **Where it lives.** An "Instructions" link on the ask page and on the next step bar opens a
+  panel to edit the wording before a step (C4, C5). Every finished step has its own link, and
+  every reply its "What it was sent", which open the same panel read-only (C2, C3).
+- **Three levels, in order:** an edit for the next step, then the user's saved default, then the
+  built-in text. "Use for the next step" applies once and is cleared when that step is sent;
+  "Save as my default" keeps it in this browser (`clock.instructions`; release 3 moves it into
+  history's settings). "Reset to original" is per wording and takes effect at once (C6); "Reset
+  all to original" clears every edit and default.
+- **What is editable.** The step instructions, the standing instructions (blind and room), the
+  note's introduction, and the small print (restatements, the after-reveal labels). The
+  question and the user's messages are not instructions and are always sent as typed.
+- **Placeholders** show as `{other answers}` etc. Removing one gives a warning under the box,
+  not a block (C4). A placeholder is filled only with what that step may show, so a blind
+  wording that asks for `{other answers}` gets the braces back as typed (C8).
+- **Notes (C9).** Text in the box sent with Cross review, Revise, Closing word or Synthesize is
+  added after that step's instruction as "A note from the person who asked the question, for
+  this step only: ...". Sent with "Send to the room" it is the follow-up itself. A hint under
+  the box says so whenever it has text.
+- **Edited mark (C7).** A step whose recorded wording differs from the built-in text carries an
+  "edited instructions" mark on the page and in the download; a saved default counts as edited,
+  because the built-in text is what the page promises by default.
+- **Directed** uses saved defaults and any edit made for the next step, on every round.

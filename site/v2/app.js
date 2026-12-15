@@ -11,6 +11,7 @@ const E = Engine;
 const LS_KEY = 'clock.openrouter.key';
 const LS_TEAM = 'clock.team';
 const LS_SYNTH = 'clock.synthesizer';
+const LS_INSTR = 'clock.instructions';   // the user's saved default wording, by key
 
 const $ = id => document.getElementById(id);
 const state = {
@@ -22,6 +23,8 @@ const state = {
   conv: null,
   controller: null,
   busy: false,
+  defaults: {},         // saved default wording (C4 "save as my default"), by key
+  pending: {},          // wording edited for the next step only (C4)
 };
 
 const NOTES = {
@@ -74,9 +77,12 @@ function drawStep(step) {
   if (step.kind === 'synth') {
     const box = el('div', 'synth live');
     const by = el('div', 'by', E.synthByLine(step.seat));
+    by.append(...stepMarks(step));
     const h = el('h2', null, 'The strongest answer the room can support');
     const body = el('div', 'synth-body');
-    box.append(by, h, body);
+    box.append(by);
+    if (step.userNote) box.appendChild(saidEl('Your note for this step', step.userNote));
+    box.append(h, body);
     $('steps').appendChild(box);
     stepEls.set(step.id, { root: box, turns: box, synthBody: body });
     return;
@@ -85,12 +91,25 @@ function drawStep(step) {
   sec.dataset.step = step.id;
   const head = el('div', 'round-head');
   head.append(el('span', 'round-num', String(roomNumber(step)).padStart(2, '0')),
-              el('h3', 'round-name', step.name), el('span', 'round-rule'));
+              el('h3', 'round-name', step.name), ...stepMarks(step), el('span', 'round-rule'));
   sec.appendChild(head);
   if (step.note) sec.appendChild(el('p', 'round-note', step.note));
   if (step.kind === 'room') sec.appendChild(saidEl('You, to the whole room', step.text));
+  if (step.userNote) sec.appendChild(saidEl('Your note for this step', step.userNote));
   $('steps').appendChild(sec);
   stepEls.set(step.id, { root: sec, turns: sec });
+}
+
+/** The quiet controls on a step header: an "edited instructions" mark when the wording
+ *  was not the built-in text (C7), and the Instructions link (C1). */
+function stepMarks(step) {
+  const out = [];
+  if (E.editedKeys(step).length) out.push(el('span', 'edited', 'edited instructions'));
+  const link = el('button', 'linkish instr-link', 'Instructions');
+  link.type = 'button';
+  link.addEventListener('click', () => openInstrView(step.id));
+  out.push(link);
+  return out;
 }
 
 function drawTurn(step, turn) {
@@ -127,7 +146,15 @@ function paintTurn(step, turn) {
     // A reply in a thread continues that thread, under the answer it started from.
     reply.addEventListener('click', () => openReply(turn.seat, step.kind === 'reply' ? step.parent : turn.id));
     t.acts.appendChild(reply);
-  } else {
+  }
+  // A reply has no step header, so its own turn carries the link to what was sent (C3).
+  if (step.kind === 'reply') {
+    const sent = el('button', 'linkish reply-b', 'What it was sent');
+    sent.type = 'button';
+    sent.addEventListener('click', () => openInstrView(step.id, turn.id));
+    t.acts.appendChild(sent);
+  }
+  if (!turn.ok) {
     t.root.classList.add('failed');
     t.body.innerHTML = turn.text.trim() ? E.fmt(turn.text) : '';
     const why = turn.meta.aborted ? 'stopped' : (turn.meta.error || 'no answer');
@@ -225,6 +252,9 @@ function paintNext() {
   $('do-exchange').disabled = state.busy || !ch.review;
   $('do-exchange').parentElement.hidden = !ch.review;
   $('do-room').disabled = state.busy || !$('say').value.trim();
+  $('say-hint').hidden = !$('say').value.trim() || !(ch.review || ch.revise || ch.synth);
+  $('open-instr').disabled = state.busy;
+  paintPending();
   $('say').disabled = state.busy;
   $('synth-seat').disabled = state.busy || !ch.synth;
   const names = { review: 'Cross review', revise: 'Revise', synth: 'Synthesize' };
@@ -288,6 +318,11 @@ async function doStep(spec) {
   state.controller = new AbortController();
   $('stop').disabled = false;
   paintNext(); setKeepable();
+  // The wording for this step: the user's edits for it, over their saved defaults (C4).
+  // An edit made for the next step is used once, here, and then cleared.
+  spec = Object.assign({}, spec, { instructions: nextInstructions() });
+  state.pending = {};
+  paintPending();
   let step;
   try {
     step = await E.runStep(state.conv, spec, hooks());
@@ -295,6 +330,15 @@ async function doStep(spec) {
   } finally {
     finishWork(step && step.stopped);
   }
+  return step;
+}
+
+/** A step from the next step bar. Text waiting in the box goes with it as a note (C9). */
+async function barStep(spec) {
+  const note = $('say').value.trim();
+  if (note && spec.kind !== 'room') spec = Object.assign({}, spec, { userNote: note });
+  const step = await doStep(spec);
+  if (step && note) { $('say').value = ''; paintNext(); }
   return step;
 }
 
@@ -349,6 +393,9 @@ async function start() {
       drawStep(step);
       $('stage-now').textContent = (VERBS[step.kind] || step.name) + '…';
     };
+    const instructions = nextInstructions();
+    state.pending = {};
+    paintPending();
     outcome = await E.runDirected(state.conv, h, $('synth-ask').value, kind => {
       if (prev) { afterStep(prev); prev = null; }
       if (kind === 'short') {
@@ -357,7 +404,7 @@ async function start() {
       } else if (kind === 'failed') {
         notice('<b>The room stopped here</b> rather than synthesizing nothing.');
       }
-    });
+    }, instructions);
     if (prev) afterStep(prev);
   } finally {
     finishWork(outcome === 'stopped');
@@ -402,6 +449,200 @@ function openReply(seat, rootId) {
   send.addEventListener('click', go);
   cancel.addEventListener('click', () => f.remove());
   ta.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') go(); });
+}
+
+/* -------------------------------------------------------- instructions ----
+ * What the models are told, in view but out of the way (C1–C9). A step's wording is
+ * the user's edit for that step, else their saved default, else the built-in text.
+ * The engine records what each step actually sent; finished steps show that record.
+ */
+const KEY_INFO = {
+  critique: ['Cross review', 'the first time a model is shown the others'],
+  reconsider: ['Cross review', 'every time after that'],
+  exchange: ['Closing word', ''],
+  revise: ['Revise', ''],
+  'revise, first sight': ['Revise', 'when it is a model\'s first sight of the others'],
+  'revise, nothing new': ['Revise', 'when a model has already read everything'],
+  synthesis: ['Synthesize', ''],
+  note: ['Your note', 'how a note you send with a step is introduced'],
+  blind: ['Every step', 'standing instructions, before a model has seen the room'],
+  room: ['Every step', 'standing instructions, once it has'],
+  'restate, blind': ['Small print', 'the question, restated to a model that missed it, before it has seen the room'],
+  restate: ['Small print', 'the same, once it has'],
+  'room_message, room revealed': ['Small print', 'a follow-up to everyone, once a model has seen the room'],
+  'reply, room revealed': ['Small print', 'a reply to one model, once it has seen the room'],
+};
+const GROUPS = [
+  ['The steps', ['critique', 'reconsider', 'revise', 'revise, first sight', 'revise, nothing new', 'exchange', 'synthesis', 'note'], true],
+  ['Standing instructions, for every step', ['blind', 'room'], false],
+  ['Small print', ['restate, blind', 'restate', 'room_message, room revealed', 'reply, room revealed'], false],
+];
+
+/** The wording the next step will use, where it differs from the built-in text. */
+function nextInstructions() {
+  const out = Object.assign({}, state.defaults, state.pending);
+  for (const k of Object.keys(out)) if (out[k] === E.BUILTIN[k]) delete out[k];
+  return out;
+}
+
+function saveDefaults() {
+  try {
+    if (Object.keys(state.defaults).length) localStorage.setItem(LS_INSTR, JSON.stringify(state.defaults));
+    else localStorage.removeItem(LS_INSTR);
+  } catch (_) {}
+}
+
+function paintPending() {
+  $('pending').hidden = !Object.keys(state.pending).length;
+}
+
+const keyTitle = k => (KEY_INFO[k] ? KEY_INFO[k][0] + (KEY_INFO[k][1] ? ' — ' + KEY_INFO[k][1] : '') : k);
+
+/** Edit the wording before a step is sent (C4, C5, C6). */
+function openInstrEdit() {
+  const body = $('instr-body');
+  body.textContent = '';
+  body.append(el('h3', null, 'Instructions'),
+    el('p', 'dlg-note', 'What the models are told around your question and your messages, which ' +
+      'are always sent as you typed them. An edit applies to your next step only, unless you save it ' +
+      'as your default. Words in braces, like {other answers}, are filled in for you.'));
+  const areas = {};
+  for (const [title, keys, open] of GROUPS) {
+    const det = el('details', 'instr-group');
+    det.open = open;
+    det.appendChild(el('summary', null, title));
+    for (const key of keys) {
+      const item = el('div', 'instr-item');
+      const id = 'instr-' + key.replace(/[^a-z]+/g, '-');
+      const label = el('label', 'instr-label');
+      label.htmlFor = id;
+      label.append(el('b', null, KEY_INFO[key][0]), document.createTextNode(KEY_INFO[key][1] ? ' — ' + KEY_INFO[key][1] : ''));
+      const status = el('span', 'instr-status');
+      const ta = el('textarea');
+      ta.id = id;
+      ta.rows = key === 'blind' || key === 'room' || key === 'synthesis' ? 7 : 4;
+      ta.value = state.pending[key] ?? state.defaults[key] ?? E.BUILTIN[key];
+      const holders = E.placeholdersOf(E.BUILTIN[key]);
+      const hint = el('p', 'instr-hint', holders.length ? 'Filled in for you: ' + holders.map(h => `{${h}}`).join(', ') : '');
+      const warn = el('p', 'instr-warn');
+      const reset = el('button', 'linkish', 'Reset to original');
+      reset.type = 'button';
+      const paint = () => {
+        const v = ta.value;
+        status.textContent = v === E.BUILTIN[key] ? 'built-in'
+          : key in state.pending && v === state.pending[key] ? 'edited for the next step'
+          : key in state.defaults && v === state.defaults[key] ? 'your default' : 'changed, not yet applied';
+        const miss = E.missingPlaceholders(key, v);
+        warn.textContent = miss.length
+          ? `Without ${miss.map(h => `{${h}}`).join(' and ')}, that part is not sent. You can still use it.` : '';
+        reset.hidden = v === E.BUILTIN[key] && !(key in state.defaults) && !(key in state.pending);
+      };
+      // Reset is one click (C6): the original wording is back, for the next step and as the default.
+      reset.addEventListener('click', () => {
+        delete state.pending[key];
+        delete state.defaults[key];
+        saveDefaults(); paintPending();
+        ta.value = E.BUILTIN[key];
+        paint();
+      });
+      ta.addEventListener('input', paint);
+      const top = el('div', 'instr-top');
+      top.append(label, status);
+      item.append(top, ta, hint, warn, reset);
+      det.appendChild(item);
+      areas[key] = ta;
+      paint();
+    }
+    body.appendChild(det);
+  }
+  const menu = el('menu');
+  const btn = (text, cls, fn) => { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', fn); return b; };
+  menu.append(
+    btn('Reset all to original', 'btn-quiet', () => {
+      state.pending = {}; state.defaults = {};
+      saveDefaults(); paintPending();
+      openInstrEdit();
+    }),
+    el('span', 'spacer'),
+    btn('Cancel', 'btn-quiet', () => $('instr-dialog').close()),
+    btn('Save as my default', 'btn-quiet', () => {
+      for (const [k, ta] of Object.entries(areas)) {
+        if (ta.value === E.BUILTIN[k]) delete state.defaults[k]; else state.defaults[k] = ta.value;
+        delete state.pending[k];
+      }
+      saveDefaults(); paintPending();
+      $('instr-dialog').close();
+    }),
+    btn('Use for the next step', 'btn-solid', () => {
+      for (const [k, ta] of Object.entries(areas)) {
+        const base = state.defaults[k] ?? E.BUILTIN[k];
+        if (ta.value === base) delete state.pending[k]; else state.pending[k] = ta.value;
+      }
+      paintPending();
+      $('instr-dialog').close();
+    }));
+  body.appendChild(menu);
+  $('instr-dialog').showModal();
+}
+
+/** A finished step, read-only (C2, C3): the wording it sent, and the exact messages any one
+ *  model received, other answers and all. */
+function openInstrView(stepId, turnId) {
+  const k = state.conv.steps.findIndex(s => s.id === stepId);
+  const step = state.conv.steps[k];
+  if (!step) return;
+  const body = $('instr-body');
+  body.textContent = '';
+  const edited = E.editedKeys(step);
+  body.append(el('h3', null, step.kind === 'reply' ? `What ${E.SEAT[step.seat].short} was sent` : `What was sent — ${step.name}`));
+  body.appendChild(el('p', 'dlg-note', edited.length
+    ? 'This step was sent with edited instructions. The edited wording is marked.'
+    : 'This step was sent with the built-in instructions.'));
+  const det = el('details', 'instr-group');
+  det.appendChild(el('summary', null, 'The wording it used'));
+  const keys = Object.keys(step.sent || {});
+  if (!keys.length) det.appendChild(el('p', 'instr-hint', 'This step sent only your own words.'));
+  for (const key of keys) {
+    const item = el('div', 'instr-item');
+    const top = el('div', 'instr-top');
+    top.append(el('span', 'instr-label', keyTitle(key)), el('span', 'instr-status', edited.includes(key) ? 'edited' : 'built-in'));
+    item.append(top, el('pre', 'instr-pre', step.sent[key]));
+    det.appendChild(item);
+  }
+  body.appendChild(det);
+
+  const turns = step.turns.filter(t => !t.pending);
+  if (turns.length) {
+    const pick = el('div', 'instr-pick');
+    const label = el('label', null, 'Exactly what was sent to ');
+    const sel = el('select');
+    sel.id = 'instr-seat';
+    label.htmlFor = sel.id;
+    for (const t of turns) { const o = el('option', null, E.SEAT[t.seat].label); o.value = t.id; sel.appendChild(o); }
+    if (turnId) sel.value = turnId;
+    pick.append(label, sel);
+    const msgs = el('div', 'instr-msgs');
+    const show = () => {
+      msgs.textContent = '';
+      const t = turns.find(x => x.id === sel.value);
+      const names = { system: 'Standing instructions', user: 'Sent to the model', assistant: 'Its own earlier answer' };
+      for (const m of E.sentTo(state.conv, k, t)) {
+        const box = el('div', `instr-msg role-${m.role}`);
+        box.append(el('span', 'instr-role', names[m.role] || m.role), el('pre', 'instr-pre', m.content));
+        msgs.appendChild(box);
+      }
+    };
+    sel.addEventListener('change', show);
+    show();
+    body.append(pick, msgs);
+  }
+  const menu = el('menu');
+  const close = el('button', 'btn-solid', 'Close');
+  close.type = 'button';
+  close.addEventListener('click', () => $('instr-dialog').close());
+  menu.append(el('span', 'spacer'), close);
+  body.appendChild(menu);
+  $('instr-dialog').showModal();
 }
 
 /* ---------------------------------------------------------- diagnostics --- */
@@ -508,6 +749,10 @@ function loadPrefs() {
     if (Array.isArray(t) && t.length && t.every(id => E.SEAT[id])) state.team = t;
     const s = localStorage.getItem(LS_SYNTH);
     if (s && E.SEAT[s]) state.synthPick = s;
+    const d = JSON.parse(localStorage.getItem(LS_INSTR) || 'null');
+    if (d && typeof d === 'object') {
+      for (const [k, v] of Object.entries(d)) if (KEY_INFO[k] && typeof v === 'string') state.defaults[k] = v;
+    }
   } catch (_) { /* private mode, or storage blocked — memory-only is a fine fallback */ }
 }
 
@@ -584,11 +829,14 @@ function init() {
   $('run').addEventListener('click', start);
   $('question').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') start(); });
 
-  $('do-review').addEventListener('click', () => doStep({ kind: 'review', note: reviewNote() }));
+  $('do-review').addEventListener('click', () => barStep({ kind: 'review', note: reviewNote() }));
   $('do-exchange').addEventListener('click', () =>
-    doStep({ kind: 'review', instruction: 'exchange', name: 'Closing word', note: reviewNote('exchange') }));
-  $('do-revise').addEventListener('click', () => doStep({ kind: 'revise', note: NOTES.revise }));
-  $('do-synth').addEventListener('click', () => doStep({ kind: 'synth', seat: $('synth-seat').value }));
+    barStep({ kind: 'review', instruction: 'exchange', name: 'Closing word', note: reviewNote('exchange') }));
+  $('do-revise').addEventListener('click', () => barStep({ kind: 'revise', note: NOTES.revise }));
+  $('do-synth').addEventListener('click', () => barStep({ kind: 'synth', seat: $('synth-seat').value }));
+  $('open-instr').addEventListener('click', openInstrEdit);
+  $('open-instr-ask').addEventListener('click', openInstrEdit);
+  $('discard-pending').addEventListener('click', () => { state.pending = {}; paintPending(); });
   $('synth-seat').addEventListener('change', () => rememberSynth($('synth-seat').value));
   const sendRoom = () => {
     const text = $('say').value.trim();
