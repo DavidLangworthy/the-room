@@ -162,3 +162,31 @@ came out of the review and now govern every wording the user can change:
   their fields and announced, long blocks are keyboard-scrollable (F17, F18); step headers
   wrap on a phone (F19); the hint names Closing word (F22); and the tests that missed these
   now cover them (F14–F16).
+
+### Verifying the release 2 repair: Astra said hold — and three rules replaced the patches
+Astra's verification found 15 of 22 fixed, 7 partly, 7 regressions (one an A6 blocker:
+a cross review with no answers kept "Something you were not told ... other models" while the
+system prompt stayed blind) and 5 defects missed before. Most came from bookkeeping I had added
+to keep edge cases apart — a branch that showed nothing, and guessing whether a request "went
+out". Rather than patch each, that bookkeeping is gone and three rules replace it:
+1. **What a step exists to carry is always sent**: the user's own words, the other answers in a
+   cross review or revise, the question and the conversation in a synthesis. A wording that
+   drops the placeholder gets the material added after it. A cross review therefore always
+   shows what it reveals, so the room is never half-revealed (R1, R2, F1, N1, F14).
+2. **One action, one use.** An edit for the next step goes with the next thing the user starts
+   (a step, or a whole Directed run) and is cleared as it starts. If no model answers, the note
+   and the edits are given back. A one-off edit belongs to the conversation it was made in and
+   is dropped on leaving it by any route; edits made on the ask page go with the next question
+   (R3–R5, R7, F4, F10, F21). Changed from the round-1 repair, which tried to hold an edit until
+   the step that "used" it.
+3. **A message no model received is not part of the conversation.** A follow-up or reply that
+   every recipient failed is not shown to anyone later and not given to the synthesizer; the
+   page keeps its text to resend (R6, N2).
+Also: Closing word goes only to models that have seen the room, and is offered only when one
+has something to read (F11); a note is always its own paragraph (N5); a data event that is not
+JSON fails the answer instead of being skipped (N3, v2 only); a key with characters a header
+cannot carry is refused at entry, at dialog close, and when found in storage (N4, F21); a panel
+group holding any non-built-in wording opens and shows a count, so "Save as my default" never
+saves something hidden (R5). F6 stands as decided: the page never inserts another model's name
+or words before the reveal; text the user writes is theirs, and the panel says so and warns on
+the obvious cases. The warning is a courtesy, not a guarantee.
