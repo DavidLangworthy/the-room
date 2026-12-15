@@ -155,4 +155,56 @@
   .ledger-strip{break-inside:avoid}
   a{text-decoration:none}
 }
+
+/* ------------------------------------------------------------- history (D1–D11) ----
+   A panel on the left. On a wide screen it is always there; below that it is a drawer
+   that slides over the conversation, opened from History in the header. */
+.history{position:fixed;top:0;bottom:0;left:0;width:290px;z-index:20;background:var(--surface);
+         border-right:1px solid var(--rule);padding:18px 16px 24px;overflow:auto;
+         transform:translateX(-102%);transition:transform .2s ease;visibility:hidden}
+body.history-open .history{transform:none;visibility:visible}
+.hist-scrim{display:none}
+body.history-open .hist-scrim{display:block;position:fixed;inset:0;z-index:19;
+  background:color-mix(in srgb,var(--ink) 22%,transparent)}
+@media (prefers-reduced-motion:reduce){.history{transition:none}}
+@media (min-width:1280px){
+  .history{transform:none;visibility:visible}
+  body{padding-left:290px}
+  .open-history,.hist-close,body.history-open .hist-scrim{display:none!important}
+}
+.hist-head{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.hist-head .btn-solid{flex:1}
+.hist-close{font-size:12.5px;text-decoration:underline;text-underline-offset:3px}
+.private-switch{display:flex;gap:9px;align-items:flex-start;margin-top:18px;font-size:13px;
+  line-height:1.45;color:var(--ink-2);cursor:pointer}
+.private-switch input{margin-top:2px;accent-color:var(--sol)}
+.private-switch b{color:var(--ink);font-weight:620}
+.hist-where{margin:10px 0 0;font-size:12px;line-height:1.5;color:var(--ink-3)}
+.hist-list{list-style:none;margin:18px 0 0;padding:0;border-top:1px solid var(--rule)}
+.hist-item{border-bottom:1px solid var(--rule);padding:8px 0}
+.hist-open{appearance:none;background:none;border:0;padding:4px 6px;margin:0 -6px;width:calc(100% + 12px);
+  text-align:left;font:inherit;cursor:pointer;border-radius:8px;display:flex;flex-direction:column;gap:1px}
+.hist-open:hover{background:var(--sunk)}
+.hist-open[aria-current="true"]{background:var(--sunk)}
+.hist-title{font-size:13.5px;line-height:1.35;color:var(--ink);overflow-wrap:anywhere}
+.hist-when{font-family:var(--mono);font-size:10.5px;color:var(--ink-3)}
+.hist-acts{display:flex;gap:14px;margin-top:2px}
+.hist-acts .linkish{font-size:11.5px}
+.hist-acts .linkish:hover{text-decoration:underline}
+.hist-empty{font-size:12.5px;color:var(--ink-3);padding:12px 0}
+.hist-rename{width:100%;font:inherit;font-size:13.5px;padding:6px 8px;border:1px solid var(--ink-3);
+  border-radius:6px;background:var(--paper);color:var(--ink)}
+.hist-tools{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:16px}
+.hist-tools .linkish{font-size:12.5px;text-decoration:underline;text-decoration-color:var(--rule);text-underline-offset:3px}
+.hist-tools .linkish:disabled{opacity:.4;cursor:default}
+.hist-msg{margin:10px 0 0;font-size:12.5px;color:var(--ink-2)}
+.hist-msg:empty{display:none}
+.private-badge{margin:0 0 8px;font-size:12.5px;color:var(--brass)}
+.private-badge .linkish{font-size:12.5px;text-decoration:underline;text-underline-offset:3px;margin-left:6px;color:var(--ink)}
+.notice code{font-family:var(--mono);font-size:11.5px}
+
+@media print{
+  .history,.hist-scrim,.private-badge{display:none!important}
+  body{padding-left:0!important}
+}
 .said.unreceived{opacity:.7;border-style:dashed}

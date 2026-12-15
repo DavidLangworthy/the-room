@@ -233,3 +233,113 @@ found one leak and two regressions. Fixed:
 - Tests: every answer in a first-sight Revise without `{other answers}`; a failed reveal stays
   blind for the next message; the blind test fills `{absent}`, `{date}` and `{note}` too.
 Release 2 merges after this pass; Astra's four passes are recorded above.
+## Release 3: history (requirements D1–D11)
+
+- **Where.** One IndexedDB database (`room-of-models`) with two stores: conversations and
+  settings. The settings store holds the saved instruction defaults, the chosen synthesizer and
+  the Private switch; release 2 kept the first two in `localStorage`, and they are moved over
+  (then removed there) the first time the page opens. The OpenRouter key and the seated team
+  stay in `localStorage`, shared with version 1, and the key never enters an export.
+- **When.** After each step starts, after every completed answer, and when a step ends. Writes
+  are queued so they land in order. A closed tab loses at most the answer in flight, which
+  reopens as "interrupted" and counts as a failure (A7).
+- **Reopening (D3, D4).** A saved conversation goes through the same checks as an imported
+  file before it is drawn, then continues with any step, exactly as a live one. Tested in the
+  browser: after a reload, a revise sent Claude its full history rebuilt from the database.
+- **The list (D2, D6).** Newest first, titled from the first 60 characters of the question, no
+  model call spent on naming. Rename in place; Delete asks first and says it cannot be undone;
+  Delete all likewise. A deleted conversation leaves a marker of id, revision and time only.
+- **Private (D11).** A switch in the panel, remembered. A conversation started with it on is
+  marked private, never written, and has a "Save it to history" control. If the browser keeps
+  nothing (a private window), every conversation behaves as private and the panel says so.
+- **Export and import (D7, D10).** Export is a zip built in the page: per conversation the
+  transcript as a script-free page, the same as text, and `conversation.json`; Export all adds
+  `settings.json`. Import reads only the data files, rebuilds each conversation field by field
+  and refuses one it cannot rebuild whole. Where a conversation is already here, the copy with
+  the higher revision wins. Imported defaults are adopted only if none are set here.
+- **Model changes (D5).** Reopening a conversation whose seat now holds a different model says
+  so at the top; each turn keeps the model that wrote it.
+- **Wording (D9).** The ask page now says conversations are kept in this browser and nowhere
+  else ("Everything happens in this tab" stopped being true). "Where your data goes" has a fourth
+  claim: history stays in this browser, never uploaded, does not follow you to other devices,
+  and anyone using this browser profile can open it.
+- **Layout.** The panel is on the left and always visible at 1280px and wider; narrower, it is a
+  drawer opened from History in the header. The run header's Download became Export (a zip that
+  includes the same HTML file).
+- **Saving is on by default** (open decision, built to the recommendation), with one line in
+  the panel saying where history is kept and that Private keeps one out.
+- **The address.** v2 already redirects the default Azure hostname to roomofmodels.site, so
+  history has one home. The `www` name still needs an Azure change (not made: David's call).
+
+### Cross-vendor review of release 3 (GPT-6.3 Astra, read-only)
+24 findings: 1 blocker, 14 major, 8 minor, 1 nit. Fixed:
+- **Private at start-up (blocker, F8).** Asking waits for the saved settings; if the Private
+  switch cannot be read, it is taken as on.
+- **Two tabs (F1).** A save reads and writes in one transaction, on top of the revision it was
+  read from. If another tab has since continued or deleted the conversation, nothing is
+  written, the page says this copy is no longer being saved, and the history keeps the other
+  tab's version.
+- **Import (F2–F7, F13–F18).** Revisions and dates are kept, so order and "which copy is newer"
+  survive a move (F7, F18); importing is how a deleted conversation comes back. Every frame is
+  checked against what its kind of step could have sent (an Ask shows only its question, a
+  cross review only earlier items, never the model's own answers) (F3); a turn is answered only
+  with the same evidence the live page requires (F4); seats and wordings are own properties
+  only (F5); limits are far above anything the page writes, and a value over one refuses the
+  file rather than shortening it (F6); the id counter comes from the ids (F14); repeated
+  references are dropped and the whole import is bounded (F15); the file size limit is 1 GB
+  (F16); each entry's checksum and length are checked (F17); export folder names use only a
+  checked date (F2). Saved instructions in an imported file are offered, listed, and applied
+  only on the user's say-so (F13).
+- **The open conversation (F9, F11).** Deleting it clears the page and the question box; a
+  private question is cleared on New question. A late history read cannot replace a run that
+  started meanwhile, and a step's callbacks only draw into the conversation they belong to.
+- **Saving (F10, F12, F22).** "Your move" appears once the save has landed ("saving…" until
+  then); closing the page mid-answer or mid-save asks first. A failed save is reported per
+  conversation; Save keeps the private mark until the write commits. Bulk import and delete
+  report what was done and refresh the list even on failure.
+- **Errors (F19, F24).** A key echoed in a provider's error is cut out before anything is
+  stored or exported; failure details survive reopening for Copy diagnostics.
+- **Wording (F20).** "Where your data goes" says that continuing a conversation sends its earlier
+  answers to OpenRouter again, and that Private and a private window keep nothing.
+- **Drawer (F21), download (F23).** The page behind the drawer is inert while it is open and
+  focus returns to History; Escape while renaming cancels the rename only. The downloaded file
+  no longer leaves room for a history panel it does not have.
+
+### Narrow check of release 3's fixes: frames are worked out again, never trusted
+Astra's narrow check said hold: 10 resolved, 14 not, five regressions, and it reproduced A6/A7
+breaches with crafted import files plus a start-up privacy gap. The import breaches all came
+from trusting a file's record of what each model was shown. So that record is no longer read
+from a file at all: **on import and on every reopen, each turn's frame is worked out again by
+the same planning the live page uses** (`recheckFrames`, with `planStep` taking the record's own
+step ids). A genuine record comes back exactly as it was (tested); a tampered one is corrected,
+or refused if a turn could not have happened (a reply answered by two models). Also:
+- A turn counts as answered only with the live page's evidence, a finish reason included.
+- Ids up to nine digits; a file whose counter leaves no room is refused; revisions are bounded.
+- A wording too long, or repeating a placeholder more than three times, refuses the file.
+- The key is cut out of an error body before it is shortened, so no part of it survives.
+- The Private switch is disabled until the saved setting is read.
+- Opening a conversation never writes (another tab may still be answering it).
+- A failed save is retried at the next answer, not given up on; only a conflict with another
+  tab stops saving. "Your move" waits until nothing is left to save.
+- Deleting a conversation, or Delete all, takes its question out of the ask box; Delete all
+  forgets only the conversation open when it was confirmed.
+- Imported defaults that this browser will not keep are not used; a fresh profile takes the
+  file's synthesizer. The panel no longer says "never uploaded" without qualification.
+Accepted, recorded: restoring a deleted conversation from an older backup gives it a revision
+above the deletion, so a later edit made elsewhere at a lower revision is not preferred over it
+(F7 edge); Export all has no cap below Import's 20,000 conversations (F16 edge).
+
+### Focused check of release 3: where the guarantees end for an imported file
+Astra's focused check confirmed the start-up privacy fix (no private conversation written) and
+reproduced three ways a hand-made file could still break A6/A7. Closed: a turn's model must come
+from its seat's company, so answers cannot be moved between seats; the date the models are told is
+worked out from the checked creation time, never read as text from the file; Ask steps carry no
+note; an empty finish reason, or leftover error details, means the answer failed. The Private
+switch shows "unknown" while loading and "on" where the browser keeps nothing.
+
+**The boundary, stated once:** an imported file is taken as the record of the conversation, and
+its author controls every word in it, the question included. The page guarantees that it applies
+the same rules to that record as to a live one — it re-plans what every model was shown, never
+adds a model's words or name the record does not attribute to it, and never treats a turn as an
+answer without the live page's evidence. It cannot verify who really wrote a passage in a file
+someone made by hand. Import is for moving your own history between your own browsers (D7).

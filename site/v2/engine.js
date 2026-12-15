@@ -258,7 +258,7 @@ function planStep(conv, spec) {
   const idx = itemIndex(conv);
   const ask = askStep(conv);
   const step = {
-    id: nextId(conv, 's'),
+    id: spec.id || nextId(conv, 's'),     // an id is given only when a record is re-checked
     kind: spec.kind,
     name: spec.name || STEP_NAMES[spec.kind],
     note: spec.note || '',
@@ -266,6 +266,7 @@ function planStep(conv, spec) {
     seat: spec.seat || null,          // reply: who it was for. synth: who wrote it.
     parent: spec.parent || null,      // reply: the answer its thread hangs under
     instruction: spec.instruction || null,
+    revealedOnly: !!spec.revealedOnly,
     // The user's note for this step (C9). Only steps that send an instruction take one.
     userNote: ['review', 'revise', 'synth'].includes(spec.kind) && spec.userNote ? String(spec.userNote) : '',
     started: new Date().toISOString(),
@@ -547,7 +548,8 @@ async function streamOne(model, messages, onDelta, signal, key) {
     if (!res.ok) {
       let detail = `HTTP ${res.status}`;
       try {
-        const body = await res.text();
+        let body = await res.text();
+        if (key && key.length >= 8) body = body.split(key).join('[your key]');   // before it is shortened
         meta.errorBody = body.slice(0, 1500);
         const j = JSON.parse(body);
         if (j.error) {
@@ -556,7 +558,7 @@ async function streamOne(model, messages, onDelta, signal, key) {
         }
       } catch (_) { /* not JSON; the status and raw body are all we have */ }
       meta.error = detail;
-      return { text, meta: finish(meta, t0, text) };
+      return { text, meta: finish(redactKey(meta, key), t0, text) };
     }
 
     const reader = res.body.getReader();
@@ -608,7 +610,20 @@ async function streamOne(model, messages, onDelta, signal, key) {
     meta.error = e.name === 'AbortError' ? 'stopped' : `${e.name}: ${e.message}`;
     meta.aborted = e.name === 'AbortError';
   }
-  return { text, meta: finish(meta, t0, text) };
+  return { text, meta: finish(redactKey(meta, key), t0, text) };
+}
+
+/** A provider's error can echo the key it was sent. Errors are kept (for diagnostics, and in
+ *  saved history), so the key is taken out of them first. */
+function redactKey(meta, key) {
+  if (!key || key.length < 8) return meta;
+  const cut = v => (typeof v === 'string' ? v.split(key).join('[your key]') : v);
+  meta.error = cut(meta.error);
+  meta.errorBody = cut(meta.errorBody);
+  if (meta.errorDetail) {
+    try { meta.errorDetail = JSON.parse(cut(JSON.stringify(meta.errorDetail))); } catch (_) { meta.errorDetail = null; }
+  }
+  return meta;
 }
 
 const FAILED_FINISH = {
@@ -848,6 +863,8 @@ function transcriptHtml(conv, css) {
     `<meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<title>Room of Models — ${esc(conv.question.slice(0, 70))}</title><style>${css}` +
     `.turn.live .turn-body::after{display:none}@media print{.turn,.tp{break-inside:avoid}}` +
+    // The page's own layout reserves room for its history panel; the file has none.
+    `body{padding-left:0!important}.history,.hist-scrim{display:none!important}` +
     `</style></head><body><div class="shell">`;
   const roomSteps = conv.steps.filter(s => s.kind !== 'reply');
   // The file says only what happened: how many rounds of argument actually produced an answer.
