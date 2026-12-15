@@ -412,6 +412,21 @@ await test('The download contains no script and escapes what models and the user
   check(html.includes("default-src 'none'"), 'the download lost its own policy');
 });
 
+await test('The download claims an argument only when one produced answers, and never that failed models answered', async () => {
+  const fail = c => (c.perModel === 2 ? { status: 503 } : defaultScript(c));
+  const a = room(fail, ['opus', 'sol', 'gemini'], 'directed');
+  await E.runDirected(a.conv, a.hooks, 'sol');                 // every Critique fails: straight to synthesis
+  const h1 = E.transcriptHtml(a.conv, '');
+  check(!h1.includes('argued'), 'a run whose every cross review failed claims an argument');
+  const b = room(() => ({ status: 503 }));
+  await b.step({ kind: 'ask' });
+  const h2 = E.transcriptHtml(b.conv, '');
+  check(!h2.includes('answered alone'), 'a run where nobody answered says each model answered');
+  const c = room(defaultScript, ALL, 'directed');
+  await E.runDirected(c.conv, c.hooks, 'sol');
+  check(E.transcriptHtml(c.conv, '').includes('round after round'), 'a full Directed run lost its description');
+});
+
 console.log(results.join('\n'));
 console.log(failures ? `\n${failures} FAILED` : '\nAll engine tests passed.');
 process.exit(failures ? 1 : 0);

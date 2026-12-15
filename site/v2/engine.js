@@ -749,15 +749,17 @@ function transcriptHtml(conv, css) {
     `.turn.live .turn-body::after{display:none}@media print{.turn,.tp{break-inside:avoid}}` +
     `</style></head><body><div class="shell">`;
   const roomSteps = conv.steps.filter(s => s.kind !== 'reply');
+  // The file says only what happened: how many rounds of argument actually produced an answer.
+  const argued = conv.steps.filter(s => (s.kind === 'review' || s.kind === 'revise') && okTurns(s).length).length;
   const parts = [head];
   parts.push(`<header class="mast"><div class="mast-top"><div class="wordmark"><b>Room of Models</b></div>` +
     `<div class="stamp">${esc(conv.date)}</div></div>` +
     `<p class="kicker">One question · ${conv.team.length} vendors · ${roomSteps.length} step${roomSteps.length === 1 ? '' : 's'}</p>` +
     `<h1>${esc(conv.question)}</h1>` +
-    `<p class="standfirst">Each model answered alone first, with no sight of the others. ` +
+    `<p class="standfirst">Each model was asked alone first, with no sight of the others. ` +
     (conv.mode === 'directed'
-      ? (conv.steps.some(s => s.kind === 'review' || s.kind === 'revise')
-          ? 'Then they read each other and argued, round after round, without stopping. ' : '')
+      ? (argued > 1 ? 'Then they read each other and argued, round after round, without stopping. '
+        : argued === 1 ? 'Then they read each other and argued. ' : '')
       : 'Every step after that was chosen by the person asking. ') +
     `Nothing below was edited or reordered. The disagreements are the point.</p>` +
     `<div class="seats">${conv.team.map(id =>
