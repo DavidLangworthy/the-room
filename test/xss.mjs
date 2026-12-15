@@ -5,17 +5,22 @@
  *   3. the only raw " in the output are fmt's own attribute delimiters (no breakout)
  */
 import { readFileSync } from 'fs';
-const src = readFileSync(new URL('../site/app.js', import.meta.url), 'utf8');
-const grab = n => {
-  const i = src.indexOf('function ' + n + '(');
-  let d = 0, j = src.indexOf('{', i);
-  for (let k = j; k < src.length; k++) {
-    if (src[k] === '{') d++;
-    else if (src[k] === '}') { d--; if (!d) { j = k; break; } }
-  }
-  return src.slice(i, j + 1);
+// Both pages ship their own copy: v1 in site/app.js, v2 in site/v2/engine.js.
+const FILES = ['../site/app.js', '../site/v2/engine.js'];
+const load = file => {
+  const src = readFileSync(new URL(file, import.meta.url), 'utf8');
+  const grab = n => {
+    const i = src.indexOf('function ' + n + '(');
+    if (i < 0) throw new Error(`${file} has no top-level function ${n}`);
+    let d = 0, j = src.indexOf('{', i);
+    for (let k = j; k < src.length; k++) {
+      if (src[k] === '{') d++;
+      else if (src[k] === '}') { d--; if (!d) { j = k; break; } }
+    }
+    return src.slice(i, j + 1);
+  };
+  return new Function(grab('esc') + grab('safeUrl') + grab('fmt') + 'return fmt;')();
 };
-const { fmt } = new Function(grab('esc') + grab('safeUrl') + grab('fmt') + 'return {fmt};')();
 
 const ALLOWED_TAG = /^<\/?(p|a|sup|strong|em)(\s|>|$)/;
 
@@ -52,18 +57,22 @@ const cases = [
 ];
 
 let bad = 0;
-for (const [name, input] of cases) {
-  const out = fmt(input);
-  const problems = check(out);
-  if (problems.length) bad++;
-  console.log(`${problems.length ? 'FAIL' : 'PASS'}  ${name}`);
-  if (problems.length) problems.forEach(p => console.log(`        ${p}`));
+for (const file of FILES) {
+  const fmt = load(file);
+  console.log(`-- ${file.replace('../', '')}`);
+  for (const [name, input] of cases) {
+    const out = fmt(input);
+    const problems = check(out);
+    if (problems.length) bad++;
+    console.log(`${problems.length ? 'FAIL' : 'PASS'}  ${name}`);
+    if (problems.length) problems.forEach(p => console.log(`        ${p}`));
+  }
+  // the legitimate link must still work, and its & must not be double-encoded
+  const legit = fmt('Per [apnews.com](https://apnews.com/a?x=1&y=2) it holds.');
+  if (!/href="https:\/\/apnews\.com\/a\?x=1&amp;y=2"/.test(legit)) {
+    console.log('FAIL  legitimate URL mangled:', legit); bad++;
+  } else console.log('PASS  legitimate & encoded exactly once');
 }
-// the legitimate link must still work, and its & must not be double-encoded
-const legit = fmt('Per [apnews.com](https://apnews.com/a?x=1&y=2) it holds.');
-if (!/href="https:\/\/apnews\.com\/a\?x=1&amp;y=2"/.test(legit)) {
-  console.log('FAIL  legitimate URL mangled:', legit); bad++;
-} else console.log('PASS  legitimate & encoded exactly once');
 
 console.log(bad === 0 ? '\nAll payloads neutralised.' : `\n${bad} STILL EXPLOITABLE`);
 process.exit(bad ? 1 : 0);

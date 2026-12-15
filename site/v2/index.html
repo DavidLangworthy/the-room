@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Room of Models — one question, five minds</title>
+<meta name="description" content="Ask one question. Five frontier AI models from five different companies answer independently, then argue when you say so. Runs entirely in your browser.">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/v2/v2.css">
+<link rel="icon" href="/tandem-mark.svg" type="image/svg+xml">
+</head>
+<body>
+
+<header class="bar">
+  <div class="bar-in">
+    <div class="brand">
+      <img class="mark" src="/tandem-mark.svg" alt="" width="79" height="112">
+      <span class="brand-text">
+        <span class="brandname">Tandem Works</span>
+        <span class="product">Room of Models<span id="tagline"></span></span>
+      </span>
+    </div>
+    <div class="bar-right">
+      <a class="preview-flag" href="/" title="This is the preview of the next version. The link goes back to the current one.">Preview</a>
+      <button class="linkish" id="open-how" type="button">How it works</button>
+      <button class="linkish" id="open-privacy" type="button">Where your data goes</button>
+      <button class="btn-quiet sm" id="open-key" type="button">
+        <span class="key-dot" id="key-dot"></span><span id="key-btn-label">Add key</span>
+      </button>
+    </div>
+  </div>
+</header>
+
+<!-- ============================= ASK ============================= -->
+<section id="ask-view">
+  <div class="ask-in">
+    <h1>What should we think about?</h1>
+    <p class="sub">Five frontier models, from five different companies, answer on their own —
+      then read each other and argue, one step at a time, when you say so.</p>
+
+    <div class="composer">
+      <label class="sr-only" for="question">Your question</label>
+      <textarea id="question" rows="3" placeholder="A question, a decision, a draft, a problem worth more than one opinion…" autocomplete="off"></textarea>
+    </div>
+
+    <div class="team" id="team" role="group" aria-label="The room"></div>
+
+    <div class="controls">
+      <div class="seg" role="radiogroup" aria-label="How the conversation runs">
+        <button class="seg-b" type="button" role="radio" data-mode="converse" aria-checked="true">
+          Converse<em>you choose each step</em></button>
+        <button class="seg-b" type="button" role="radio" data-mode="directed" aria-checked="false">
+          Directed<em>4 rounds</em></button>
+      </div>
+      <label class="synth-ask" id="synth-ask-wrap" hidden>Synthesis
+        <select id="synth-ask" aria-label="Model that writes the synthesis"></select></label>
+      <button class="ask" id="run" type="button">Ask the room</button>
+    </div>
+
+    <p class="privacy-line">
+      Everything happens in this tab. Your key, your question and every answer go straight from
+      your browser to OpenRouter — there is no server behind this page to send them to.
+    </p>
+  </div>
+</section>
+
+<!-- ============================= RUN ============================= -->
+<section id="run-view" hidden>
+  <div class="run-in">
+
+    <div class="run-head">
+      <div class="run-head-text">
+        <p class="stage-now" id="stage-now" aria-live="polite">Asking the room…</p>
+        <h2 id="run-question" tabindex="-1"></h2>
+      </div>
+      <div class="run-actions">
+        <button class="btn-quiet sm" id="stop" type="button" disabled>Stop</button>
+        <button class="btn-quiet sm" data-pdf type="button" disabled>Save as PDF</button>
+        <button class="btn-quiet sm" data-download type="button" disabled>Download</button>
+        <button class="btn-quiet sm" id="restart" type="button">New question</button>
+      </div>
+    </div>
+
+    <div id="steps"></div>
+
+    <div class="next" id="next" hidden>
+      <p class="next-label" id="next-label">What next?</p>
+      <div class="next-row">
+        <button class="step-b" id="do-review" type="button">Cross review
+          <span class="step-hint">each reads the others and responds</span></button>
+        <button class="step-b" id="do-revise" type="button">Revise
+          <span class="step-hint">each rewrites its own answer</span></button>
+        <span class="synth-pick">
+          <button class="step-b" id="do-synth" type="button">Synthesize
+            <span class="step-hint">one model combines it all</span></button>
+          <label class="sr-only" for="synth-seat">Model that writes the synthesis</label>
+          <select id="synth-seat"></select>
+        </span>
+      </div>
+      <div class="say">
+        <label class="sr-only" for="say">A follow-up question or comment to the whole room</label>
+        <textarea id="say" rows="2" placeholder="A follow-up question or comment for every model…" autocomplete="off"></textarea>
+        <button class="btn-solid" id="do-room" type="button">Send to the room</button>
+      </div>
+      <p class="next-more"><button class="linkish" id="do-exchange" type="button">Or a closing word: each answers what was put to it by name, and says the one thing to keep</button></p>
+    </div>
+
+    <div class="ledger-strip" id="ledger" hidden></div>
+
+    <div class="run-foot" id="run-foot" hidden>
+      <div class="run-foot-text">
+        <h3>Keep this conversation</h3>
+        <p>Save as PDF to send it to someone. Download keeps one self-contained HTML file —
+          every model, every step, every synthesis and what it cost. Both are built here in the
+          page: nothing is uploaded to make them.</p>
+      </div>
+      <button class="btn-quiet" data-pdf type="button" disabled>Save as PDF</button>
+      <button class="btn-solid lg" data-download type="button" disabled>Download</button>
+    </div>
+  </div>
+</section>
+
+<!-- ========================== HOW IT WORKS ========================== -->
+<section id="how-view" hidden>
+  <div class="how-in">
+    <button class="btn-quiet sm back" id="how-back" type="button">&#8592; Back</button>
+
+    <h1 class="how-h1">How the room works</h1>
+    <p class="how-lede">One question goes to five frontier models from five different
+      companies, and each answers alone. From there you choose each step: a cross review, where
+      each reads the others and responds; a revise, where each rewrites its own answer; a
+      follow-up to everyone; a reply to one model; and a synthesis, where the model you pick builds
+      the strongest combined answer. Directed runs today's four rounds in one go — the diagram
+      below shows that run. Every arc is one API call, made from this browser tab.</p>
+
+    <figure class="flow">
+      <div class="flow-scroll">
+        <img src="/how-it-works.svg" width="1250" height="1470"
+             alt="A five-layer diagram. At the top, one question fans out to five model nodes —
+                  Claude, GPT, Gemini, Grok and Muse — with no connections between them, marked
+                  round one is blind. Between each later round every node has a straight line
+                  carrying its own memory forward and four curved lines bringing the other four
+                  models' answers, never its own. A dashed rail down the right collects every turn into
+                  the transcript, which flows into a single synthesis node at the bottom, and one
+                  answer leaves it.">
+      </div>
+      <figcaption>
+        Colour is the model that spoke. Thick straight lines are a model carrying its own memory
+        forward; thin curves are the other models' answers arriving.
+        <a href="/how-it-works.svg" download="room-of-models-flow.svg">Download this diagram</a>.
+      </figcaption>
+    </figure>
+
+    <h2 class="how-h2">Who is in the room</h2>
+    <p class="how-note">Each vendor's current flagship. You can unseat any of them before you
+      ask — the room adapts, and the prompts count the models actually seated rather than
+      assuming five.</p>
+    <div class="roster-wrap">
+      <table class="roster">
+        <thead><tr><th>Seat</th><th>Model</th><th>Chosen because</th></tr></thead>
+        <tbody>
+          <tr class="seat-opus"><th scope="row"><span class="dot"></span>Claude <em>Anthropic</em></th>
+            <td><code>claude-fable-5.2</code></td><td>Highest aggregate reasoning score of the five.</td></tr>
+          <tr class="seat-sol"><th scope="row"><span class="dot"></span>GPT <em>OpenAI</em></th>
+            <td><code>gpt-6.3-astra</code></td><td>The GPT-6.3 flagship. Writes the synthesis unless you pick another model.</td></tr>
+          <tr class="seat-gemini"><th scope="row"><span class="dot"></span>Gemini <em>Google</em></th>
+            <td><code>gemini-4-carbon</code></td><td>The strongest Gemini 4 model on aggregate reasoning.</td></tr>
+          <tr class="seat-grok"><th scope="row"><span class="dot"></span>Grok <em>xAI</em></th>
+            <td><code>grok-4.7</code></td><td>Searches hardest of the five in practice.</td></tr>
+          <tr class="seat-meta"><th scope="row"><span class="dot"></span>Muse <em>Meta</em></th>
+            <td><code>muse-wonder</code></td><td>Lowest on aggregate. Seated for a different
+              lineage: a room needs disagreement more than another strong generalist.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 class="how-h2">What the room guarantees</h2>
+    <dl class="claims how-claims">
+      <dt>The first answers are blind.</dt>
+      <dd>No model is told that anyone else is answering, or who. Not merely kept from the
+        others' text — unaware there is a room at all, so nobody postures, defers to whoever they
+        assume is stronger on the topic, or leaves a gap for someone else to fill. A follow-up or
+        a reply sent before the first cross review keeps it that way. The room is introduced at a
+        model's first cross review or revise, together with the other answers.</dd>
+
+      <dt>Each model keeps its own conversation.</dt>
+      <dd>A seat's memory is its own turns plus what it was shown. It never sees its own answer
+        played back as if someone else had said it. If it misses a step, it is shown what it
+        missed at its next cross review — once.</dd>
+
+      <dt>An answer cut off at the token ceiling is a failure, not a short answer.</dt>
+      <dd>It is marked failed, it does not enter that model's memory, and it is never passed to
+        the others as though it were a position. Half a thought is worse than none, because the
+        room would argue with it.</dd>
+
+      <dt>If a model drops out, the room carries on.</dt>
+      <dd>A rate limit or an outage costs you that seat for that step, not the conversation — the
+        room says who was missing and carries on with the rest.</dd>
+
+      <dt>When something breaks, you can hand over the evidence.</dt>
+      <dd>A failed seat offers <strong>Copy diagnostics</strong>: the request shape, the HTTP
+        status, the finish reason, and the provider's own error text — including whether the
+        stream died before the model started or part-way through an answer. It is built here in
+        the page and copied to your clipboard. It contains no API key and none of the model
+        text.</dd>
+
+      <dt>The synthesizer reads the record, not its own side.</dt>
+      <dd>It gets fresh context and the whole conversation, and is told not to take a majority
+        vote or average anyone into blandness. You choose which model writes it. The default, GPT,
+        is deliberately not the model that wrote this page.</dd>
+    </dl>
+
+    <p class="how-foot">You pay for each step you take, billed to you by OpenRouter. With all
+      five seated, the common path — ask, cross review, revise, synthesize — is sixteen API
+      calls; Directed is twenty-one and costs around six dollars, more when the reasoning models
+      think longer. Most of the cost is prompt tokens, because every model re-reads the others at
+      each cross review. Unseat anyone you do not want in the room.</p>
+
+    <button class="ask" id="how-start" type="button">Ask the room</button>
+  </div>
+</section>
+
+<!-- ============================ DIALOGS ============================ -->
+<dialog id="key-dialog">
+  <form method="dialog" class="dlg">
+    <h3>Your OpenRouter key</h3>
+    <p class="dlg-note">One key reaches all five vendors. Get one at
+      <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">openrouter.ai/keys</a>.
+      It is sent only to <code>openrouter.ai</code>, in the <code>Authorization</code> header, by this
+      tab. OpenRouter bills you directly.</p>
+    <label class="sr-only" for="key">OpenRouter API key</label>
+    <input id="key" type="password" placeholder="sk-or-v1-…" autocomplete="off" spellcheck="false" autofocus>
+    <label class="check"><input type="checkbox" id="remember">
+      <span>Keep it in this browser so I don't have to paste it again</span></label>
+    <p class="dlg-note quiet" id="key-state"></p>
+    <menu>
+      <button value="clear" class="btn-quiet" id="clear-key" type="button">Forget key</button>
+      <span class="spacer"></span>
+      <button value="cancel" class="btn-quiet" type="submit">Cancel</button>
+      <button value="save" class="btn-solid" id="save-key" type="submit">Save</button>
+    </menu>
+  </form>
+</dialog>
+
+<dialog id="privacy-dialog">
+  <form method="dialog" class="dlg">
+    <h3>Where your data goes</h3>
+    <p class="dlg-note">Three claims, and what makes each true rather than promised.</p>
+    <dl class="claims">
+      <dt>There is no server to leak to.</dt>
+      <dd>This is a static page. It has no backend, no database and no API routes of its own —
+        the only thing it ever does is hand your browser a handful of static files. Azure keeps two read-only
+        endpoints of its own on this domain (<code>/.auth/me</code> and <code>/.auth/logout</code>)
+        that cannot be switched off; the sign-in endpoints are turned off, nothing here calls any
+        of them, and the policy below forbids this page from doing so.</dd>
+      <dt>The page cannot reach anywhere but OpenRouter.</dt>
+      <dd>Every response carries
+        <code>default-src 'none'; connect-src https://openrouter.ai</code>. Your browser — not this
+        code — refuses any other connection: no analytics, no fonts, no beacons, no error
+        reporting. Open the network tab and watch.</dd>
+      <dt>Your key stays with you.</dt>
+      <dd>It lives in this tab's memory, or in this browser's storage if you tick the box. It is
+        attached to requests to <code>openrouter.ai</code> and nothing else. Downloads and PDFs
+        are built here in the page and saved straight to your disk.</dd>
+    </dl>
+    <p class="dlg-note quiet">What OpenRouter and the vendors do with a question you send them
+      is between you and them — that is an ordinary API call, and their policies apply.</p>
+    <menu><span class="spacer"></span><button value="ok" class="btn-solid" type="submit">Close</button></menu>
+  </form>
+</dialog>
+
+<script src="/v2/engine.js"></script>
+<script src="/v2/app.js"></script>
+</body>
+</html>

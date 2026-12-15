@@ -1,0 +1,110 @@
+/* Room of Models, version 2. Loaded after /styles.css, which it shares with version 1:
+   everything here is new, and nothing in the shared file is overridden except where
+   a comment says so. */
+
+/* ------------------------------------------------------------ preview ---- */
+.preview-flag{font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;
+              color:var(--brass);border:1px solid color-mix(in srgb,var(--brass) 45%,var(--rule));
+              border-radius:999px;padding:3px 9px;text-decoration:none;white-space:nowrap}
+.preview-flag:hover{color:var(--ink);border-color:var(--brass)}
+
+/* ------------------------------------- Directed's synthesizer, chosen up front ---- */
+.synth-ask{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2)}
+.synth-ask select{font:inherit;font-size:13px;color:var(--ink);background:var(--surface);
+  border:1px solid var(--rule);border-radius:999px;padding:7px 12px;cursor:pointer}
+
+/* -------------------------------------------- what the user said ---- */
+.said{margin-top:18px;padding:12px 16px;background:var(--surface);border:1px solid var(--rule);
+      border-radius:12px 12px 12px 3px;max-width:62ch}
+.said-who{display:block;font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;
+          text-transform:uppercase;color:var(--ink-3);margin-bottom:4px}
+.said-body{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.55}
+
+/* ------------------------------------------------- replies, threads ---- */
+.turn-acts{margin-top:10px;display:flex;gap:14px}
+.turn-acts:empty{display:none}
+.reply-b{font-size:12.5px;color:var(--ink-3);text-decoration:underline;
+         text-decoration-color:var(--rule);text-underline-offset:3px}
+.reply-b:hover:not(:disabled){color:var(--c)}
+.reply-b:disabled{opacity:.4;cursor:default}
+.thread:empty{display:none}
+.thread{margin:14px 0 0;padding-left:16px;border-left:1px dashed var(--rule);max-width:66ch}
+.thread .said{margin-top:14px}
+.turn.in-thread{margin-top:12px;padding:14px 0 14px 16px;background:none}
+.turn.in-thread .turn-body{font-size:15.5px}
+.reply-form{margin-top:14px;display:grid;gap:8px;max-width:62ch}
+.reply-form textarea,.say textarea{width:100%;font:inherit;font-size:15px;line-height:1.5;color:var(--ink);
+  background:var(--surface);border:1px solid var(--rule);border-radius:14px;padding:11px 14px;resize:vertical}
+.reply-form textarea:focus,.say textarea:focus{outline:none;border-color:var(--ink-3)}
+.reply-row{display:flex;gap:8px;align-items:center}
+
+/* ----------------------------------------------------- next step bar ---- */
+.next{margin-top:40px;padding:22px 22px 18px;background:var(--surface);border:1px solid var(--rule);
+      border-radius:14px}
+.next-label{margin:0 0 14px;font-size:13px;color:var(--ink-2)}
+.next-row{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch}
+.step-b{appearance:none;font:inherit;font-size:14px;font-weight:600;color:var(--ink);text-align:left;
+        background:var(--paper);border:1px solid var(--rule);border-radius:12px;padding:10px 16px;
+        cursor:pointer;display:flex;flex-direction:column;gap:2px;min-width:150px;
+        transition:border-color .16s,background .16s,box-shadow .16s}
+.step-b .step-hint{font-size:11.5px;font-weight:400;color:var(--ink-3)}
+.step-b:hover:not(:disabled){border-color:var(--ink-3)}
+.step-b:disabled{opacity:.38;cursor:default}
+/* the next step on the common path */
+.step-b.on{background:var(--ink);color:var(--paper);border-color:var(--ink);
+           box-shadow:0 0 0 4px color-mix(in srgb,var(--brass) 22%,transparent)}
+.step-b.on .step-hint{color:color-mix(in srgb,var(--paper) 72%,transparent)}
+.synth-pick{display:flex;align-items:stretch;gap:0}
+.synth-pick .step-b{border-radius:12px 0 0 12px}
+.synth-pick select{font:inherit;font-size:13px;color:var(--ink);background:var(--paper);
+  border:1px solid var(--rule);border-left:0;border-radius:0 12px 12px 0;padding:0 12px;cursor:pointer}
+.synth-pick select:disabled{opacity:.5}
+.say{display:flex;gap:10px;align-items:flex-end;margin-top:16px}
+.say textarea{flex:1;min-height:48px}
+.say .btn-solid{white-space:nowrap}
+.say .btn-solid:disabled{opacity:.38;cursor:default}
+.next-more{margin:12px 0 0}
+.next-more .linkish{font-size:12px;text-decoration:underline;text-decoration-color:var(--rule);
+                    text-underline-offset:3px;white-space:normal;text-align:left}
+.next-more .linkish:disabled{opacity:.4;cursor:default}
+
+.synth{margin-top:40px}
+.synth.live .synth-body::after{content:"";display:inline-block;width:.46em;height:1em;
+  vertical-align:-.15em;margin-left:3px;background:var(--sol);border-radius:1px;
+  animation:blink 1.1s step-end infinite}
+.synth .notice{margin-top:16px}
+@media (prefers-reduced-motion:reduce){.synth.live .synth-body::after{animation:none!important}}
+
+.run-foot .btn-quiet{padding:11px 22px}
+
+@media(max-width:640px){
+  .next{padding:16px 14px 14px}
+  .next-row{flex-direction:column}
+  .step-b{min-width:0;width:100%}
+  .synth-pick .step-b{flex:1}
+  .say{flex-direction:column;align-items:stretch}
+  .thread{padding-left:10px}
+  /* four items do not fit one phone row once Preview is added: let them wrap */
+  .bar-right{flex-wrap:wrap;row-gap:8px;justify-content:flex-start;column-gap:16px}
+}
+
+/* -------------------------------------------------------------- print ----
+   Save as PDF is the browser's print dialog. What prints is the conversation itself:
+   the question, every step, every thread and synthesis, and the cost. No controls. */
+@media print{
+  :root{--paper:#fff;--surface:#fff}
+  body{background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .bar,#ask-view,#how-view,.run-actions,.next,.run-foot,.reply-form,.turn-acts,
+  .notice .diag,dialog,.stage-now{display:none!important}
+  #run-view{padding:0}
+  .run-head{border-bottom:1px solid var(--rule)}
+  #run-question{font-size:20pt}
+  .round{padding-top:20pt;break-inside:auto}
+  .round-head{break-after:avoid}
+  .turn,.said,.synth,.conf{break-inside:avoid}
+  .turn.live .turn-body::after,.synth.live .synth-body::after{display:none}
+  .turn-body,.synth-body{font-size:10.5pt}
+  .synth{border:1px solid var(--rule)}
+  .ledger-strip{break-inside:avoid}
+  a{text-decoration:none}
+}
