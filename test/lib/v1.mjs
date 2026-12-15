@@ -36,7 +36,7 @@ export function loadV1(fetch) {
   Date.prototype.toLocaleDateString = function () { return FIXED_DATE; };
   const mod = new Function('document', 'window', 'localStorage', 'location', 'navigator',
     'addEventListener', 'fetch',
-    src + '\nreturn { state, run, SEATS };')(document, window, localStorage, location, navigator,
+    src + '\nreturn { state, run, SEATS, PROMPTS, systemBlind, systemRoom, synthPrompt };')(document, window, localStorage, location, navigator,
     () => {}, fetch);
   mod.restoreDate = () => { Date.prototype.toLocaleDateString = realDate; };
   mod.el = id => document.getElementById(id);
