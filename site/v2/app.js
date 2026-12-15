@@ -328,12 +328,13 @@ async function doStep(spec) {
   $('stop').disabled = false;
   paintNext(); setKeepable();
   // The wording for this step: the user's edits for the next step, over their saved
-  // defaults (C4). An edit is used up by the step that sends it, and only once it was sent.
-  spec = Object.assign({}, spec, { instructions: nextInstructions() });
+  // defaults (C4). One action, one use: the edits go with this step and are cleared now.
+  const edits = takePending();
+  spec = Object.assign({}, spec, { instructions: Object.assign(nextDefaults(), edits) });
   let step;
   try {
     step = await E.runStep(state.conv, spec, hooks());
-    consumePending(step);
+    if (!answered(step)) givePendingBack(edits);
     afterStep(step);
   } finally {
     finishWork(step && step.stopped);
@@ -341,13 +342,29 @@ async function doStep(spec) {
   return step;
 }
 
+/** True if any model answered this step. If none did, nothing the user gave it is used
+ *  up: the note and the edits go back where they were, ready to send again. */
+const answered = step => !!step && step.turns.some(t => t.ok);
+
+/** Take the edits for the next step, leaving none pending. */
+function takePending() {
+  const out = state.pending;
+  state.pending = {};
+  paintPending();
+  return out;
+}
+function givePendingBack(edits) {
+  state.pending = Object.assign({}, edits, state.pending);
+  paintPending();
+}
+
 /** A step from the next step bar. Text waiting in the box goes with it as a note (C9).
- *  The box is cleared only if the step actually went out; otherwise the note is kept. */
+ *  The box is cleared once a model has answered; if none did, the note stays to resend. */
 async function barStep(spec) {
   const note = $('say').value.trim();
   if (note && spec.kind !== 'room') spec = Object.assign({}, spec, { userNote: note });
   const step = await doStep(spec);
-  if (step && note && E.dispatched(step)) { $('say').value = ''; paintNext(); }
+  if (note && answered(step)) { $('say').value = ''; paintNext(); }
   return step;
 }
 
@@ -408,10 +425,10 @@ async function start() {
       drawStep(step);
       $('stage-now').textContent = (VERBS[step.kind] || step.name) + '…';
     };
-    // Saved defaults apply to every round; an edit for the next step is used up by the
-    // first round that sends that wording (state.pending is consumed in place).
-    const instructions = Object.assign({}, state.defaults);
-    const oneOff = state.pending;
+    // Directed is one action: the edits for the next step go with the whole run, over the
+    // saved defaults, and are cleared as it starts.
+    const edits = takePending();
+    const instructions = Object.assign(nextDefaults(), edits);
     outcome = await E.runDirected(state.conv, h, $('synth-ask').value, kind => {
       if (prev) { afterStep(prev); prev = null; }
       if (kind === 'short') {
@@ -420,8 +437,8 @@ async function start() {
       } else if (kind === 'failed') {
         notice('<b>The room stopped here</b> rather than synthesizing nothing.');
       }
-    }, instructions, oneOff);
-    paintPending();
+    }, instructions);
+    if (!state.conv.steps.some(answered)) givePendingBack(edits);
     if (prev) afterStep(prev);
   } finally {
     finishWork(outcome === 'stopped');
@@ -460,7 +477,8 @@ function openReply(seat, rootId) {
     // The message moves into the thread; the box comes back only if nothing was sent.
     f.hidden = true;
     doStep({ kind: 'reply', seat, parent: rootId, text }).then(step => {
-      if (step) f.remove(); else f.hidden = false;
+      // Kept until the model answers: a reply nobody received is not part of the thread.
+      if (answered(step)) f.remove(); else f.hidden = false;
     });
   };
   send.addEventListener('click', go);
@@ -511,8 +529,9 @@ function wordingWarning(key, text) {
   const out = [];
   const miss = E.missingPlaceholders(key, text);
   for (const h of miss) {
-    if (E.OWN_WORDS[key] === h) out.push(`Without {${h}}, your own words are added after this wording.`);
-    else if (h === 'other answers') out.push('Without {other answers}, the other answers are not sent, and the models are not told about each other.');
+    const always = (E.ALWAYS_SENT[key] || []).includes(h);
+    if (always && (h === 'question' || h === 'message' || h === 'note')) out.push(`Without {${h}}, your own words are added after this wording.`);
+    else if (always) out.push(`Without {${h}}, it is added after this wording: a step always carries it.`);
     else out.push(`Without {${h}}, that part is not filled in.`);
   }
   if (BLIND_KEYS.includes(key)) {
@@ -522,9 +541,9 @@ function wordingWarning(key, text) {
   return out.join(' ');
 }
 
-/** The wording the next step will use, where it differs from the built-in text. */
-function nextInstructions() {
-  const out = Object.assign({}, state.defaults, state.pending);
+/** The saved defaults that differ from the built-in text. */
+function nextDefaults() {
+  const out = Object.assign({}, state.defaults);
   for (const k of Object.keys(out)) if (out[k] === E.BUILTIN[k]) delete out[k];
   return out;
 }
@@ -543,12 +562,6 @@ function paintPending() {
   $('pending-ask').hidden = !on;
 }
 
-/** After a step: an edit made for the next step is used up by the step that sent it.
- *  Edits for wording this step did not use wait for the step that does. */
-function consumePending(step) {
-  E.consumeOneOff(state.pending, step);
-  paintPending();
-}
 
 const keyTitle = k => (KEY_INFO[k] ? KEY_INFO[k][0] + (KEY_INFO[k][1] ? ' — ' + KEY_INFO[k][1] : '') : k);
 
@@ -560,16 +573,24 @@ function openInstrEdit() {
   h.id = 'instr-title';
   body.append(h,
     el('p', 'dlg-note', 'What the models are told around your question and your messages. Your own ' +
-      'words are always sent as you typed them. An edit is used once, by the next step that needs ' +
-      'it, unless you save it as your default. Words in braces, like {other answers}, are filled in ' +
-      'for you.'));
+      'words, and the other answers a step exists to show, are always sent. An edit goes with the next ' +
+      'step you take (in Directed, the whole run) unless you save it as your default. Words in braces, ' +
+      'like {other answers}, are filled in for you.'));
   const problem = el('p', 'instr-warn');
   problem.setAttribute('role', 'alert');
   const areas = {};
   for (const [title, keys, open] of GROUPS) {
     const det = el('details', 'instr-group');
-    det.open = open;
-    det.appendChild(el('summary', null, title));
+    // A group holding any wording other than the built-in text opens, and says how many,
+    // so no edit or default is ever hidden in a closed group when the panel is saved.
+    const changed = keys.filter(k => (state.pending[k] ?? state.defaults[k] ?? E.BUILTIN[k]) !== E.BUILTIN[k]).length;
+    det.open = open || changed > 0;
+    det.appendChild(el('summary', null, title + (changed ? ` (${changed} changed)` : '')));
+    if (title.startsWith('Standing')) {
+      det.appendChild(el('p', 'instr-hint', 'The first of these goes to every model before it has seen ' +
+        'the room. The page never puts another model\'s name or words into it; anything you write here, ' +
+        'the models will read.'));
+    }
     for (const key of keys) {
       const item = el('div', 'instr-item');
       const id = 'instr-' + key.replace(/[^a-z]+/g, '-');
@@ -653,6 +674,9 @@ function openInstrEdit() {
         const base = state.defaults[k] ?? E.BUILTIN[k];
         if (ta.value === base) delete state.pending[k]; else state.pending[k] = ta.value;
       }
+      // Edits made inside a conversation belong to it; edits made on the ask page go with
+      // the next question.
+      state.pendingFor = !$('run-view').hidden && state.conv ? state.conv.id : null;
       paintPending();
       $('instr-dialog').close();
     }));
@@ -681,9 +705,11 @@ function openInstrView(stepId, turnId) {
   const h = el('h3', null, step.kind === 'reply' ? `What ${E.SEAT[step.seat].short} was sent` : `What was sent — ${step.name}`);
   h.id = 'instr-title';
   body.append(h);
-  body.appendChild(el('p', 'dlg-note', edited.length
+  body.appendChild(el('p', 'dlg-note', (edited.length
     ? 'This step was sent with edited instructions. The edited wording is marked.'
-    : 'This step was sent with the built-in instructions.'));
+    : 'This step was sent with the built-in instructions.') +
+    (step.turns.length && !step.turns.some(t => t.ok || t.pending)
+      ? ' No model answered it, so it is not part of the conversation the others read.' : '')));
   const det = el('details', 'instr-group');
   det.appendChild(el('summary', null, 'The wording it used'));
   const keys = Object.keys(step.sent || {});
@@ -889,6 +915,7 @@ async function openConversation(id) {
   if (!conv) { alert('This conversation could not be opened.'); return; }
   state.conv = conv;
   state.pending = {};
+  state.pendingFor = null;
   paintPending();
   closeHistory();
   showView('run');
@@ -1089,9 +1116,16 @@ function paintKey() {
 function keyState() {
   $('key-state').textContent = state.key
     ? (state.remembered ? 'A key is saved in this browser.' : 'A key is set for this tab only.')
-    : 'No key set.';
+    : state.badStoredKey ? 'The key saved in this browser has a character a key cannot contain, ' +
+      'so it is not used. Paste the whole key again.' : 'No key set.';
 }
+/** A key goes in a request header, which takes plain printable characters only. */
+const keyOk = k => /^[\x21-\x7e]+$/.test(k);
+const KEY_BAD = 'That key has a character a key cannot contain (a space, or "…" from a shortened ' +
+  'copy). Copy the whole key again from openrouter.ai/keys.';
+
 function openKey(msg) {
+  $('key-dialog').returnValue = '';          // a previous Save must not count for this opening
   $('key').value = state.key;
   $('remember').checked = state.remembered;
   keyState();
@@ -1101,7 +1135,9 @@ function openKey(msg) {
 function loadPrefs() {
   try {
     const k = localStorage.getItem(LS_KEY);
-    if (k) { state.key = k; state.remembered = true; }
+    // A stored key that cannot be sent is not used; the key dialog says why when opened.
+    if (k && keyOk(k)) { state.key = k; state.remembered = true; }
+    else if (k) state.badStoredKey = true;
     const t = JSON.parse(localStorage.getItem(LS_TEAM) || 'null');
     if (Array.isArray(t) && t.length && t.every(id => E.SEAT[id])) state.team = t;
     const s = localStorage.getItem(LS_SYNTH);
@@ -1115,6 +1151,13 @@ function loadPrefs() {
 
 /** The app has three screens; exactly one is ever visible. */
 function showView(name) {
+  // Leaving a conversation for the ask page leaves its edits for the next step behind:
+  // they belonged to that conversation, by whichever route the ask page is reached.
+  if (name === 'ask' && state.pendingFor) {
+    state.pending = {};
+    state.pendingFor = null;
+    paintPending();
+  }
   for (const v of ['ask', 'run', 'how']) $(v + '-view').hidden = (v !== name);
   window.scrollTo({ top: 0, behavior: 'auto' });
 }
@@ -1230,7 +1273,7 @@ function init() {
     const text = $('say').value.trim();
     if (!text) { $('say').focus(); return; }
     doStep({ kind: 'room', text, note: NOTES.room }).then(step => {
-      if (step && E.dispatched(step)) { $('say').value = ''; paintNext(); }
+      if (answered(step)) { $('say').value = ''; paintNext(); }
     });
   };
   $('do-room').addEventListener('click', sendRoom);
@@ -1277,14 +1320,17 @@ function init() {
   // pasted with a "…" or a space would fail every request inside this page, so say so now.
   $('save-key').addEventListener('click', e => {
     const k = $('key').value.trim();
-    if (k && !/^[\x21-\x7e]+$/.test(k)) {
+    if (k && !keyOk(k)) {
       e.preventDefault();
-      $('key-state').textContent = 'That key has a character a key cannot contain (a space, or "…" ' +
-        'from a shortened copy). Copy the whole key again from openrouter.ai/keys.';
+      $('key-state').textContent = KEY_BAD;
     }
   });
   $('key-dialog').addEventListener('close', () => {
     const v = $('key-dialog').returnValue;
+    if (v === 'save' && $('key').value.trim() && !keyOk($('key').value.trim())) {
+      paintKey();
+      return;                                  // never store a key that cannot be sent
+    }
     if (v === 'save') {
       state.key = $('key').value.trim();
       state.remembered = $('remember').checked;

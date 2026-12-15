@@ -188,7 +188,10 @@ function itemsBefore(conv, k) {
   const out = [];
   for (const step of conv.steps.slice(0, k)) {
     if (step.kind === 'synth') continue;
-    if (step.kind === 'ask' || step.kind === 'room' || step.kind === 'reply') {
+    // A message to the room, or to one model, counts as said only if at least one model
+    // received it and answered. One that no model received is not part of the conversation:
+    // nobody is shown it later, and the synthesizer does not read it.
+    if (step.kind === 'ask' || ((step.kind === 'room' || step.kind === 'reply') && okTurns(step).length)) {
       out.push({ id: step.id, kind: step.kind, step });
     }
     for (const t of okTurns(step)) out.push({ id: t.id, kind: 'answer', step, turn: t, seat: t.seat });
@@ -291,12 +294,11 @@ function planStep(conv, spec) {
         const prompt = spec.kind === 'review'
           ? (!revealed ? 'critique' : spec.instruction === 'exchange' ? 'exchange' : 'reconsider')
           : (!revealed ? 'revise, first sight' : unread.length ? 'revise' : 'revise, nothing new');
-        // The other answers go only where the wording asks for them (C8). A wording without
-        // {other answers} shows the model nothing, so it reveals nothing and nothing is read.
-        const shows = placeholdersOf(wording(prompt)).includes('other answers');
-        const shown = shows ? unread : [];
-        const reveals = revealed || shown.some(id => idx[id] && idx[id].kind === 'answer' && idx[id].seat !== seat);
-        return { prompt, shown: lead.concat(shown), restated: restate(reveals ? 'reveals' : undefined) };
+        // A cross review or revise always carries what the model has not read: a wording that
+        // drops {other answers} gets them added after it (contentFor). So the step that shows
+        // the room always shows the answers too, and only what was shown counts as read.
+        const reveals = revealed || unread.some(id => idx[id] && idx[id].kind === 'answer' && idx[id].seat !== seat);
+        return { prompt, shown: lead.concat(unread), restated: restate(reveals ? 'reveals' : undefined) };
       }
       case 'synth':
         return { prompt: 'synthesis', shown: [], restated: false };
@@ -308,6 +310,11 @@ function planStep(conv, spec) {
   let seats;
   if (spec.kind === 'synth') seats = [spec.seat];
   else if (spec.kind === 'reply') seats = [spec.seat];
+  else if (spec.kind === 'review' && spec.instruction === 'exchange') {
+    // A closing word answers what was put to a model by name: only models that have been in
+    // the room take part. The others catch up at the next cross review.
+    seats = conv.team.filter(s => mayReview(conv, s, k, idx) && revealedBefore(conv, s, k, idx));
+  }
   else if (spec.kind === 'review') seats = conv.team.filter(s => mayReview(conv, s, k, idx));
   else if (spec.kind === 'revise') seats = conv.team.filter(s => mayRevise(conv, s, k, idx));
   else seats = conv.team.slice();
@@ -370,15 +377,15 @@ function contentFor(conv, k, turn, idx = itemIndex(conv)) {
     case 'review':
     case 'revise': {
       const others = new Set(shown.filter(it => it.kind === 'answer').map(it => it.seat)).size;
-      const vars = { 'other answers': catchUp(shown) };
-      // Who else was asked is said only alongside their answers: a wording that drops
-      // {other answers} gets these back as typed, so it cannot announce the room (C8).
+      const vars = {};
+      // Who else was asked is filled in only alongside their answers.
       if (others) {
         vars['who else was'] = others === 1 ? 'another AI model, from another company, was'
           : others + ' other AI models, from ' + others + ' other companies, were';
         vars['it or each of them'] = others === 1 ? 'it' : 'each of them';
       }
-      body = expand(tpl, vars);
+      body = shown.length || placeholdersOf(tpl).includes('other answers')
+        ? withOwnWords(tpl, 'other answers', catchUp(shown), vars) : expand(tpl, vars);
       break;
     }
     case 'synth': return synthesisContent(conv, k);
@@ -393,10 +400,11 @@ function contentFor(conv, k, turn, idx = itemIndex(conv)) {
   return lead + body + noteFor(conv, step);
 }
 
-/** The user's own words are always sent (C8, C9). A wording that drops the placeholder
- *  for them gets them added after it, instead of losing them. */
-function withOwnWords(tpl, name, value) {
-  const out = expand(tpl, { [name]: value });
+/** What a step exists to carry is always sent (C8, C9): the user's own words, the other
+ *  answers in a cross review or revise, the question and conversation in a synthesis. A
+ *  wording that drops the placeholder gets the material added after it instead. */
+function withOwnWords(tpl, name, value, vars = {}) {
+  const out = expand(tpl, Object.assign({}, vars, { [name]: value }));
   if (placeholdersOf(tpl).includes(name)) return out;
   return out.trim() ? out.replace(/\s+$/, '') + '\n\n' + value : value;
 }
@@ -406,15 +414,21 @@ function withOwnWords(tpl, name, value) {
 function noteFor(conv, step) {
   if (!step.userNote) return '';
   const tpl = templateFor(conv, step, 'note');
-  if (placeholdersOf(tpl).includes('note')) return expand(tpl, { note: step.userNote });
-  return '\n\n' + [expand(tpl, {}).trim(), step.userNote].filter(Boolean).join(' ');
+  // Always its own paragraph, so a note can never run into the instruction before it.
+  const text = placeholdersOf(tpl).includes('note') ? expand(tpl, { note: step.userNote })
+    : [expand(tpl, {}).trim(), step.userNote].filter(Boolean).join(' ');
+  return '\n\n' + text.replace(/^\s+/, '');
 }
 
-/** The placeholder that carries the user's own words, for the wordings that have one. */
-const OWN_WORDS = {
-  ask: 'question', room_message: 'message', 'room_message, room revealed': 'message',
-  reply: 'message', 'reply, room revealed': 'message', note: 'note',
-  restate: 'question', 'restate, blind': 'question',
+/** The placeholders whose material is always sent, by wording: dropping one from the
+ *  wording adds the material after it rather than leaving it out. */
+const ALWAYS_SENT = {
+  ask: ['question'], room_message: ['message'], 'room_message, room revealed': ['message'],
+  reply: ['message'], 'reply, room revealed': ['message'], note: ['note'],
+  restate: ['question'], 'restate, blind': ['question'],
+  critique: ['other answers'], reconsider: ['other answers'], exchange: ['other answers'],
+  revise: ['other answers'], 'revise, first sight': ['other answers'],
+  synthesis: ['question', 'conversation'],
 };
 
 /** What one turn was sent, exactly as sent (C3): every message, system prompt first. */
@@ -476,8 +490,9 @@ function synthesisContent(conv, k) {
   for (const st of conv.steps.slice(0, k)) {
     if (st.kind === 'synth') continue;
     blocks.push(`===== ROUND: ${st.name} =====`);
-    if (st.kind === 'room') blocks.push(`--- The person who asked the question, to the whole room ---\n${st.text}`);
-    if (st.kind === 'reply') blocks.push(`--- The person who asked the question, to ${SEAT[st.seat].label} alone ---\n${st.text}`);
+    const said = okTurns(st).length > 0;       // a message no model received was not said
+    if (st.kind === 'room' && said) blocks.push(`--- The person who asked the question, to the whole room ---\n${st.text}`);
+    if (st.kind === 'reply' && said) blocks.push(`--- The person who asked the question, to ${SEAT[st.seat].label} alone ---\n${st.text}`);
     for (const t of okTurns(st)) {
       blocks.push(`--- ${SEAT[t.seat].label} ---\n${t.text.trim()}`);
       spoke.add(t.seat);
@@ -491,8 +506,13 @@ function synthesisContent(conv, k) {
     ? ` ${missing.join(' and ')} ${missing.length > 1 ? 'were' : 'was'} seated but produced no ` +
       `usable answer in any round; do not attribute a position to ${missing.length > 1 ? 'them' : 'it'}.`
     : '';
-  return expand(templateFor(conv, step, 'synthesis'),
-    { roster, question: conv.question, absent, conversation: blocks.join('\n\n') }) + noteFor(conv, step);
+  const tpl = templateFor(conv, step, 'synthesis');
+  const vars = { roster, question: conv.question, absent, conversation: blocks.join('\n\n') };
+  let out = expand(tpl, vars);
+  const have = placeholdersOf(tpl);
+  if (!have.includes('question')) out = out.replace(/\s+$/, '') + `\n\nThe question was: ${conv.question}`;
+  if (!have.includes('conversation')) out = out.replace(/\s+$/, '') + '\n\n' + vars.conversation;
+  return out + noteFor(conv, step);
 }
 
 /* ------------------------------------------------------------ transport ---- */
@@ -549,7 +569,11 @@ async function streamOne(model, messages, onDelta, signal, key) {
         const payload = line.slice(5).trim();
         if (payload === '[DONE]') continue;
         let chunk;
-        try { chunk = JSON.parse(payload); } catch (_) { continue; }
+        try { chunk = JSON.parse(payload); } catch (_) {
+          // A data event that is not JSON means part of the answer may be missing.
+          if (!meta.error) meta.error = 'a damaged message in the answer stream';
+          continue;
+        }
         if (chunk.error) {
           meta.error = String(chunk.error.message || chunk.error.code || 'stream error');
           meta.errorDetail = chunk.error;
@@ -657,7 +681,7 @@ function choices(conv) {
   for (let i = from; i >= 0 && i < path.length; i++) if (avail[path[i]]) { highlight = path[i]; break; }
   // A closing word answers what was put to a model by name, so it needs a model that has
   // been in the room; before that it could only run as a first cross review.
-  const closing = review && conv.team.some(s => revealedBefore(conv, s, k));
+  const closing = answered >= 2 && conv.team.some(s => revealedBefore(conv, s, k) && mayReview(conv, s, k));
   return { review, revise, synth, closing, room: !!askStep(conv), highlight };
 }
 
@@ -690,12 +714,11 @@ const DIRECTED = [
  * anything at all, since only then would the synthesis have nothing to read.
  * Returns 'done', 'stopped', 'short' (fewer than two answering) or 'failed'.
  */
-async function runDirected(conv, hooks, synthSeat, onNotice = () => {}, instructions, oneOff = {}) {
+async function runDirected(conv, hooks, synthSeat, onNotice = () => {}, instructions) {
   let outcome = 'done';
   for (let i = 0; i < DIRECTED.length; i++) {
     if (i > 0 && !conv.team.some(s => mayReview(conv, s, conv.steps.length))) { outcome = 'short'; break; }
-    const step = await runStep(conv, Object.assign({ instructions: Object.assign({}, instructions, oneOff) }, DIRECTED[i]), hooks);
-    consumeOneOff(oneOff, step);
+    const step = await runStep(conv, Object.assign({ instructions }, DIRECTED[i]), hooks);
     if (step.stopped) return 'stopped';
     const ok = okTurns(step).length;
     if (answeredSeats(conv).size === 0) {
@@ -704,25 +727,8 @@ async function runDirected(conv, hooks, synthSeat, onNotice = () => {}, instruct
     }
     if (ok < 2 && i + 1 < DIRECTED.length) { onNotice('short', step); outcome = 'short'; break; }
   }
-  const step = await runStep(conv, { kind: 'synth', seat: synthesizerFor(conv.team, synthSeat),
-    instructions: Object.assign({}, instructions, oneOff) }, hooks);
-  consumeOneOff(oneOff, step);
+  const step = await runStep(conv, { kind: 'synth', seat: synthesizerFor(conv.team, synthSeat), instructions }, hooks);
   return step.stopped ? 'stopped' : outcome;
-}
-
-/** A wording edited "for the next step" is used once: by the first step that sends it.
- *  A step that sends no request (nothing left the page) uses nothing up. */
-function consumeOneOff(oneOff, step) {
-  if (!dispatched(step)) return;
-  for (const key of Object.keys(step.sent || {})) {
-    if (key in oneOff && oneOff[key] === step.sent[key]) delete oneOff[key];
-  }
-}
-
-/** True if at least one of the step's requests reached OpenRouter (or was stopped on
- *  the way). False when every request failed in this page before going out. */
-function dispatched(step) {
-  return step.turns.some(t => !t.meta || t.meta.http || t.meta.aborted || t.ok);
 }
 
 /* ------------------------------------------------------------- accounts ---- */
@@ -907,8 +913,8 @@ function transcriptHtml(conv, css) {
 /* ------------------------------------------------------------- exports ---- */
 const Engine = {
   API, MAX_TOKENS, FORMAT, SEATS, SEAT, DEFAULT_SYNTHESIZER, BUILTIN, STEP_NAMES, DIRECTED,
-  expand, templateFor, editedKeys, sentTo, placeholdersOf, missingPlaceholders, OWN_WORDS,
-  consumeOneOff, dispatched, newConversation, itemsBefore, seenBy, revealedBefore, unreadFor,
+  expand, templateFor, editedKeys, sentTo, placeholdersOf, missingPlaceholders, ALWAYS_SENT,
+  newConversation, itemsBefore, seenBy, revealedBefore, unreadFor,
   planStep, contentFor, messagesFor, synthesisContent, roomRoster, streamOne, finish,
   runStep, runDirected, choices, synthesizerFor, answeredSeats, ledger, splitConfidence,
   esc, safeUrl, fmt, num, metaLine, synthByLine, transcriptHtml,

@@ -108,7 +108,7 @@ await test('Dropping a placeholder is reported, not blocked (C4)', async () => {
   const { stub, step } = room();
   await step({ kind: 'ask' });
   await step({ kind: 'review', instructions: { critique: 'Respond to them.' } });
-  check(last(stub.calls.at(-1)) === 'Respond to them.', 'the edited wording was not sent as written');
+  check(last(stub.calls.at(-1)).startsWith('Respond to them.\n\n--- '), 'the edited wording, then the answers, were not sent');
 });
 
 await test('What a model was sent can be shown exactly, for any finished turn (C3)', async () => {
@@ -144,23 +144,24 @@ const blindRequest = (c, seat) => {
   return c.body.messages[0].content.startsWith('Today is ') && !others.some(n => t.includes(n)) && !t.includes('one of several');
 };
 
-await test('A cross review whose wording drops {other answers} shows nothing, reveals nothing, and leaves the answers unread (F1, F14)', async () => {
+await test('A cross review whose wording drops {other answers} still shows them, after it, and reveals the room properly (F1, F14, R1)', async () => {
   const { stub, conv, step } = room(defaultScript, ['opus', 'sol']);
   await step({ kind: 'ask' });
   const n = stub.calls.length;
   await step({ kind: 'review', instructions: { critique: 'Check your reasoning again.' } });
   for (const c of stub.calls.slice(n)) {
     const seat = E.SEATS.find(s => s.model === c.model).id;
-    check(blindRequest(c, seat), `request ${c.n} to ${seat} revealed the room without showing an answer`);
-    check(last(c) === 'Check your reasoning again.', `request ${c.n}: ${last(c)}`);
+    const other = conv.steps[0].turns.find(t => t.seat !== seat).text.trim();
+    check(c.body.messages[0].content.includes('one of several AI models'), `request ${c.n}: the room prompt does not go with the answers`);
+    check(last(c) === `Check your reasoning again.\n\n--- ${E.SEATS.find(s => s.model !== c.model).label} said ---\n${other}`,
+      `request ${c.n}: ${JSON.stringify(last(c))}`);
   }
   const m = stub.calls.length;
   await step({ kind: 'review' });
-  const gpt = stub.calls.slice(m).find(c => c.model.startsWith('openai/'));
-  check(gpt && last(gpt).startsWith('Something you were not told') &&
-        last(gpt).includes(conv.steps[0].turns[0].text.trim()), 'the first answers were marked read without being shown');
+  for (const c of stub.calls.slice(m)) {
+    for (const t of conv.steps[0].turns) check(!last(c).includes(t.text.trim()), 'an answer already shown was shown again');
+  }
 });
-
 await test('The user\'s own words are always sent, whatever the wording around them (F7, F8, F20)', async () => {
   const script = c => (c.model.startsWith('google/') && c.perModel === 1) ? { status: 500 } : defaultScript(c);
   const { stub, conv, step } = room(script);
@@ -180,35 +181,45 @@ await test('The user\'s own words are always sent, whatever the wording around t
   for (const c of stub.calls.slice(n)) check(last(c).endsWith('\n\nOne more instruction: MY-NOTE'), `note lost: ${last(c).slice(-60)}`);
 });
 
-await test('Directed uses an edit for the next step once, in the first round that sends it (F4, F16)', async () => {
+await test('Directed is one action: edits for the next step go with the whole run; saved defaults with every round (R2, F16)', async () => {
   const { stub, conv } = room();
-  const oneOff = { room: 'ONE-OFF {date}' };
-  await E.runDirected(conv, { key: 'k' }, 'sol', () => {}, { exchange: 'SAVED {other answers}' }, oneOff);
+  const saved = { critique: 'SAVED-C {other answers}', reconsider: 'SAVED-R {other answers}', exchange: 'SAVED-E {other answers}' };
+  await E.runDirected(conv, { key: 'k' }, 'sol', () => {}, Object.assign({}, saved, { room: 'EDIT {date}' }));
   const sys = i => stub.calls[i].body.messages[0].content;
-  check([5, 6, 7, 8, 9].every(i => sys(i) === `ONE-OFF ${fixture.date}`), 'Critique did not get the one-off edit');
-  check([10, 15].every(i => sys(i).startsWith('You are ')), 'a later round reused the one-off edit');
-  check(stub.calls.slice(15, 20).every(c => last(c).startsWith('SAVED --- ')), 'Exchange lost the saved default');
-  check(Object.keys(oneOff).length === 0, 'the one-off edit was not used up');
-  check(E.editedKeys(conv.steps[1]).includes('room') && !E.editedKeys(conv.steps[2]).includes('room'), 'edited marks wrong');
+  check([5, 10, 15].every(i => sys(i) === `EDIT ${fixture.date}`), 'a round lost the edit');
+  check(stub.calls.slice(5, 10).every(c => last(c).startsWith('SAVED-C --- ')), 'Critique lost its saved wording');
+  check(stub.calls.slice(10, 15).every(c => last(c).startsWith('SAVED-R --- ')), 'Reconsider lost its saved wording');
+  check(stub.calls.slice(15, 20).every(c => last(c).startsWith('SAVED-E --- ')), 'Exchange lost its saved wording');
+  // A saved Critique without the answers slot still moves the run on: the answers follow it.
+  const b = room();
+  await E.runDirected(b.conv, { key: 'k' }, 'sol', () => {}, { critique: 'Consider it afresh.' });
+  check(b.stub.calls.slice(10, 15).every(c => last(c).startsWith('Here is how everyone responded')), 'Directed stalled on first sight');
 });
-
-await test('An edit is used up only by a step that sends it, and only if the request went out (F11, F21)', async () => {
-  const { conv, step } = room();
+await test('Closing word is offered once a model has seen the room, and only such models take part (F11)', async () => {
+  const script = c => (c.model.startsWith('openai/') && c.perModel === 2) ? { status: 502 } : defaultScript(c);
+  const { stub, conv, step } = room(script, ['opus', 'sol', 'gemini']);
   await step({ kind: 'ask' });
   check(!E.choices(conv).closing, 'closing word offered before any model has seen the room');
-  const pending = { exchange: 'CLOSE {other answers}', revise: 'R {other answers}' };
-  const first = await step({ kind: 'review', instructions: pending });
-  E.consumeOneOff(pending, first);
-  check('exchange' in pending && 'revise' in pending, 'a step used up an edit it did not send');
-  check(E.choices(conv).closing, 'closing word not offered after a cross review');
-  // Every request fails inside the page (a bad key header): nothing went out.
-  globalThis.fetch = async () => { throw new TypeError('Invalid header value'); };
-  const failed = await E.runStep(conv, { kind: 'revise', instructions: pending }, { key: 'k…' });
-  check(!E.dispatched(failed), 'a step whose requests never left counts as dispatched');
-  E.consumeOneOff(pending, failed);
-  check('revise' in pending, 'an edit was used up by a step that never went out');
+  await step({ kind: 'review' });                    // GPT fails: it has not seen the room
+  await step({ kind: 'room', text: 'one more thing' });
+  check(E.choices(conv).closing, 'closing word not offered once models have seen the room');
+  const n = stub.calls.length;
+  await step({ kind: 'review', instruction: 'exchange', name: 'Closing word' });
+  const calls = stub.calls.slice(n);
+  check(calls.length === 2 && calls.every(c => last(c).startsWith('Here is the last round:')),
+    `closing word went to ${calls.map(c => c.model).join(', ')}`);
 });
 
+await test('A note is always its own paragraph; a synthesis always carries the question and the conversation (N1, N5)', async () => {
+  const { stub, conv, step } = room();
+  await step({ kind: 'ask' });
+  await step({ kind: 'review', userNote: 'NOTE-BODY', instructions: { critique: 'Reassess. {other answers}', note: '{note}' } });
+  check(last(stub.calls.at(-1)).endsWith('\n\nNOTE-BODY'), 'the note ran into the instruction');
+  await step({ kind: 'synth', seat: 'sol', instructions: { synthesis: 'Read it all.' } });
+  const s = last(stub.calls.at(-1));
+  check(s.startsWith('Read it all.') && s.includes(`The question was: ${fixture.question}`) &&
+        s.includes(conv.steps[0].turns[0].text.trim()), 'the synthesis lost the question or the conversation');
+});
 await test('The download marks exactly the edited steps, replies and failed syntheses included, with notes escaped (F2, F3, F15)', async () => {
   const script = c => (c.body.messages.length === 1 && c.model.startsWith('openai/')) ? { status: 500 } : defaultScript(c);
   const { conv, step } = room(script);
