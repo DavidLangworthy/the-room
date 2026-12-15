@@ -88,8 +88,8 @@
       <button class="ask" id="run" type="button" aria-describedby="ask-needs">Ask the room</button>
     </div>
     <div class="ask-needs" id="ask-needs" hidden>
-      <p>Connect to OpenRouter first. The models are reached through your OpenRouter account,
-        and you only do this once on this device.</p>
+      <p>Connect to OpenRouter first. The models are reached through your OpenRouter account.
+        With "Stay connected" on, you only do this once on this device.</p>
       <button class="btn-solid ask-connect" id="ask-connect" type="button">Connect to OpenRouter</button>
     </div>
     <p class="pending" id="pending-ask" hidden>Your edited instructions go with your question.
@@ -271,7 +271,7 @@
 
 <!-- ============================ DIALOGS ============================ -->
 <dialog id="key-dialog" aria-labelledby="key-title" aria-describedby="key-state">
-  <form method="dialog" class="dlg" id="key-form" data-stage="choose">
+  <form method="dialog" class="dlg" id="key-form" data-stage="choose" novalidate>
     <h3 id="key-title">Connect to OpenRouter</h3>
     <p class="key-state" id="key-state" role="status"></p>
 

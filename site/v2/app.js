@@ -547,6 +547,7 @@ async function start() {
   // The saved settings, Private above all, decide how this conversation is kept: wait for them.
   await state.historyReady;
   if (state.busy) return;
+  if (!state.key) { openKey('Connect to OpenRouter first, then press Ask the room again.'); return; }
   state.nav++;
 
   const date = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -989,7 +990,7 @@ async function finishConnect() {
   if (saved && typeof saved.draft === 'string' && saved.draft && !$('question').value) $('question').value = saved.draft;
   if (!saved || q.get('state') !== saved.state || Date.now() - saved.at > 10 * 60 * 1000) {
     openKey('That sign-in could not be finished here (it was started in another tab, or took longer ' +
-      'than ten minutes). Press Connect to OpenRouter again.');
+      'than ten minutes). Press Connect to OpenRouter again.', 'signin');
     return;
   }
   try {
@@ -1010,7 +1011,7 @@ async function finishConnect() {
     openKey(!kept ? 'Connected, for this tab only: this browser would not keep the key.'
       : state.remembered ? 'Connected. The key is kept in this browser.' : 'Connected, for this tab only.');
   } catch (e) {
-    openKey(`OpenRouter did not hand over a key (${e.message}). Press Connect to OpenRouter to try again.`);
+    openKey(`OpenRouter did not hand over a key (${e.message}). Press Connect to OpenRouter to try again.`, 'signin');
   }
 }
 
@@ -1454,6 +1455,7 @@ function paintKey() {
   // Until there is a connection, Ask the room is greyed out and Connect stands beside it.
   $('run').disabled = !state.key;
   $('ask-needs').hidden = !!state.key;
+  if (state.key) $('run').removeAttribute('aria-describedby'); else $('run').setAttribute('aria-describedby', 'ask-needs');
 }
 function keyState() {
   $('key-state').textContent = state.key
@@ -1698,6 +1700,9 @@ function init() {
   $('how-start').addEventListener('click', () => { showView('ask'); $('question').focus(); });
 
   $('clear-key').addEventListener('click', () => {
+    // Disconnecting stops anything still running on this key (a Directed run would otherwise
+    // go on to its later rounds with it).
+    if (state.busy && state.controller) state.controller.abort();
     state.badStoredKey = false;
     state.key = '';
     state.remembered = false;
@@ -1707,33 +1712,44 @@ function init() {
   });
   // A key is sent in a request header, which takes plain printable characters only. A key
   // pasted with a "…" or a space would fail every request inside this page, so say so now.
-  $('save-key').addEventListener('click', e => {
+  // A pasted key replaces nothing until it looks like an OpenRouter key and OpenRouter
+  // accepts it. Saving is done here; the dialog closes only once the key is in use.
+  $('save-key').addEventListener('click', async e => {
+    e.preventDefault();
     const k = $('key').value.trim();
-    if (!k) {
-      e.preventDefault();
-      $('key-state').textContent = 'Paste a key first, or go back and sign in instead.';
-      $('key').focus();
-    } else if (!keyOk(k)) {
-      e.preventDefault();
-      $('key-state').textContent = KEY_BAD;
+    const say = m => { $('key-state').textContent = m; $('key').focus(); };
+    if (!k) return say('Paste a key first, or go back and sign in instead.');
+    if (!keyOk(k)) return say(KEY_BAD);
+    if (!/^sk-or-[\x21-\x7e]{16,}$/.test(k)) return say('That does not look like an OpenRouter key: they start with sk-or- and are much longer. Copy it again from openrouter.ai/keys.');
+    const btn = $('save-key');
+    btn.disabled = true;
+    say('Checking the key with OpenRouter…');
+    let verdict = 'unchecked';
+    try {
+      const res = await fetch('https://openrouter.ai/api/v1/key', { headers: { Authorization: `Bearer ${k}` } });
+      verdict = res.ok ? 'ok' : (res.status === 401 || res.status === 403) ? 'refused' : 'unchecked';
+    } catch (_) { /* offline, or the check itself failed: the key is used, unchecked */ }
+    btn.disabled = false;
+    if (verdict === 'refused') return say('OpenRouter did not accept that key. Check it at openrouter.ai/keys, or go back and sign in instead.');
+    state.badStoredKey = false;
+    state.key = k;
+    state.remembered = $('remember').checked;
+    let kept = true;
+    try {
+      if (state.remembered) localStorage.setItem(LS_KEY, k); else localStorage.removeItem(LS_KEY);
+    } catch (_) { kept = false; state.remembered = false; }
+    paintKey();
+    $('key-dialog').close('saved');
+    if (!kept || verdict === 'unchecked') {
+      openKey(!kept ? 'Connected, for this tab only: this browser would not keep the key.'
+        : 'Connected. OpenRouter could not be reached to check the key, so the first answer will tell.');
     }
   });
   $('key-dialog').addEventListener('close', () => {
-    const v = $('key-dialog').returnValue;
-    if (v === 'save' && $('key').value.trim() && !keyOk($('key').value.trim())) {
-      paintKey();
-      return;                                  // never store a key that cannot be sent
-    }
-    if (v === 'save') {
-      state.badStoredKey = false;
-      state.key = $('key').value.trim();
-      state.remembered = $('remember').checked;
-      try {
-        if (state.remembered && state.key) localStorage.setItem(LS_KEY, state.key);
-        else localStorage.removeItem(LS_KEY);
-      } catch (_) {}
-    }
     paintKey();
+    // F3: if the button that opened the dialog has just been hidden, focus goes to Ask.
+    const f = document.activeElement;
+    if (state.key && !$('ask-view').hidden && (!f || f === document.body || f.closest('[hidden]'))) $('run').focus();
   });
 
   // Condense the header once the page moves; also switches on its hairline rule.

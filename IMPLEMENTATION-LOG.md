@@ -424,3 +424,12 @@ where a user makes the choice then sees the rest."
   the key.
 - The preview's header wraps to two rows below 1100px: with five items its Preview tag
   overlapped the logo at laptop widths.
+- Astra's short review (7 findings) — fixed: the dialog does its own checking (`novalidate`), so
+  a spending limit left invalid in the hidden sign-in stage no longer blocks pasting a key or
+  closing; a pasted key must look like an OpenRouter key and is checked with OpenRouter
+  (`GET /api/v1/key`, on openrouter.ai) before it replaces anything — if OpenRouter cannot be
+  reached it is used unchecked and the dialog says so; Disconnect stops a step or Directed run
+  still going on the old key, and Ask re-checks for a key after the settings load; the enabled
+  Ask is no longer described by the hidden "connect first" panel; focus moves to Ask when the
+  button that opened the dialog disappears; sign-in errors open on the sign-in stage; the panel
+  only promises "once on this device" with Stay connected on.
