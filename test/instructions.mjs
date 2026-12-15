@@ -137,6 +137,92 @@ await test('The download marks edited steps and shows notes, escaped', async () 
   check(html.includes('Your note for this step') && !html.includes('<img'), 'the note is missing or unescaped');
 });
 
+/* --- added after the cross-vendor review of release 2 ---------------------------- */
+const blindRequest = (c, seat) => {
+  const t = joined(c);
+  const others = E.SEATS.filter(s => s.id !== seat).flatMap(s => [s.label, s.short, s.vendor, s.model.split('/')[1]]);
+  return c.body.messages[0].content.startsWith('Today is ') && !others.some(n => t.includes(n)) && !t.includes('one of several');
+};
+
+await test('A cross review whose wording drops {other answers} shows nothing, reveals nothing, and leaves the answers unread (F1, F14)', async () => {
+  const { stub, conv, step } = room(defaultScript, ['opus', 'sol']);
+  await step({ kind: 'ask' });
+  const n = stub.calls.length;
+  await step({ kind: 'review', instructions: { critique: 'Check your reasoning again.' } });
+  for (const c of stub.calls.slice(n)) {
+    const seat = E.SEATS.find(s => s.model === c.model).id;
+    check(blindRequest(c, seat), `request ${c.n} to ${seat} revealed the room without showing an answer`);
+    check(last(c) === 'Check your reasoning again.', `request ${c.n}: ${last(c)}`);
+  }
+  const m = stub.calls.length;
+  await step({ kind: 'review' });
+  const gpt = stub.calls.slice(m).find(c => c.model.startsWith('openai/'));
+  check(gpt && last(gpt).startsWith('Something you were not told') &&
+        last(gpt).includes(conv.steps[0].turns[0].text.trim()), 'the first answers were marked read without being shown');
+});
+
+await test('The user\'s own words are always sent, whatever the wording around them (F7, F8, F20)', async () => {
+  const script = c => (c.model.startsWith('google/') && c.perModel === 1) ? { status: 500 } : defaultScript(c);
+  const { stub, conv, step } = room(script);
+  await step({ kind: 'ask', instructions: { ask: 'Answer in French.' } });
+  check(last(stub.calls[0]) === `Answer in French.\n\n${fixture.question}`, `ask: ${last(stub.calls[0])}`);
+  let n = stub.calls.length;
+  await step({ kind: 'room', text: 'MY-FOLLOW-UP', instructions: { room_message: 'Briefly:', 'restate, blind': 'Context:' } });
+  const gem = stub.calls.slice(n).find(c => c.model.startsWith('google/'));
+  check(last(gem) === `Context:\n\n${fixture.question}\n\nBriefly:\n\nMY-FOLLOW-UP`, `blind restatement lost words: ${JSON.stringify(last(gem))}`);
+  await step({ kind: 'review' });
+  n = stub.calls.length;
+  await step({ kind: 'reply', seat: 'opus', parent: conv.steps[0].turns[0].id, text: 'MY-REPLY',
+               instructions: { 'reply, room revealed': 'For you only.' } });
+  check(last(stub.calls[n]) === 'For you only.\n\nMY-REPLY', `reply: ${last(stub.calls[n])}`);
+  n = stub.calls.length;
+  await step({ kind: 'revise', userNote: 'MY-NOTE', instructions: { note: 'One more instruction:' } });
+  for (const c of stub.calls.slice(n)) check(last(c).endsWith('\n\nOne more instruction: MY-NOTE'), `note lost: ${last(c).slice(-60)}`);
+});
+
+await test('Directed uses an edit for the next step once, in the first round that sends it (F4, F16)', async () => {
+  const { stub, conv } = room();
+  const oneOff = { room: 'ONE-OFF {date}' };
+  await E.runDirected(conv, { key: 'k' }, 'sol', () => {}, { exchange: 'SAVED {other answers}' }, oneOff);
+  const sys = i => stub.calls[i].body.messages[0].content;
+  check([5, 6, 7, 8, 9].every(i => sys(i) === `ONE-OFF ${fixture.date}`), 'Critique did not get the one-off edit');
+  check([10, 15].every(i => sys(i).startsWith('You are ')), 'a later round reused the one-off edit');
+  check(stub.calls.slice(15, 20).every(c => last(c).startsWith('SAVED --- ')), 'Exchange lost the saved default');
+  check(Object.keys(oneOff).length === 0, 'the one-off edit was not used up');
+  check(E.editedKeys(conv.steps[1]).includes('room') && !E.editedKeys(conv.steps[2]).includes('room'), 'edited marks wrong');
+});
+
+await test('An edit is used up only by a step that sends it, and only if the request went out (F11, F21)', async () => {
+  const { conv, step } = room();
+  await step({ kind: 'ask' });
+  check(!E.choices(conv).closing, 'closing word offered before any model has seen the room');
+  const pending = { exchange: 'CLOSE {other answers}', revise: 'R {other answers}' };
+  const first = await step({ kind: 'review', instructions: pending });
+  E.consumeOneOff(pending, first);
+  check('exchange' in pending && 'revise' in pending, 'a step used up an edit it did not send');
+  check(E.choices(conv).closing, 'closing word not offered after a cross review');
+  // Every request fails inside the page (a bad key header): nothing went out.
+  globalThis.fetch = async () => { throw new TypeError('Invalid header value'); };
+  const failed = await E.runStep(conv, { kind: 'revise', instructions: pending }, { key: 'k…' });
+  check(!E.dispatched(failed), 'a step whose requests never left counts as dispatched');
+  E.consumeOneOff(pending, failed);
+  check('revise' in pending, 'an edit was used up by a step that never went out');
+});
+
+await test('The download marks exactly the edited steps, replies and failed syntheses included, with notes escaped (F2, F3, F15)', async () => {
+  const script = c => (c.body.messages.length === 1 && c.model.startsWith('openai/')) ? { status: 500 } : defaultScript(c);
+  const { conv, step } = room(script);
+  await step({ kind: 'ask' });
+  await step({ kind: 'reply', seat: 'grok', parent: conv.steps[0].turns[3].id, text: 'q', instructions: { blind: 'B {date}' } });
+  await step({ kind: 'review' });
+  await step({ kind: 'synth', seat: 'sol', userNote: 'Check <the> totals', instructions: { synthesis: 'S {conversation}' } });
+  check(!conv.steps[3].turns[0].ok, 'the synthesis was meant to fail');
+  const html = E.transcriptHtml(conv, '');
+  check((html.match(/class="edited"/g) || []).length === 2, `${(html.match(/class="edited"/g) || []).length} edited marks, expected 2`);
+  check(html.includes('You, to Grok alone <span class="edited">'), 'the edited reply is not marked');
+  check(html.includes('Check &lt;the&gt; totals'), 'the failed synthesis lost its note, or it is unescaped');
+});
+
 console.log(results.join('\n'));
 console.log(failures ? `\n${failures} FAILED` : '\nAll instruction tests passed.');
 process.exit(failures ? 1 : 0);

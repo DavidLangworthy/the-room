@@ -83,6 +83,10 @@
 .instr-link:hover:not(:disabled){color:var(--ink)}
 .instr-link:disabled{opacity:.4;cursor:default}
 .round-head .instr-link{order:9}
+/* An edited step's header carries a mark and a link: let it wrap on a narrow phone. */
+.round-head{flex-wrap:wrap;row-gap:4px}
+.round-head .round-rule{min-width:24px}
+.controls ~ .pending{margin:14px 0 0}
 .edited{font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;
         color:var(--brass);border:1px solid color-mix(in srgb,var(--brass) 45%,var(--rule));
         border-radius:999px;padding:1px 8px;white-space:nowrap}

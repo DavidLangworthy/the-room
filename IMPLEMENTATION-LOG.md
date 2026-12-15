@@ -136,3 +136,29 @@ Astra re-checked every fix: 14 of 15 FIXED, F12 PARTLY FIXED, and three regressi
   "edited instructions" mark on the page and in the download; a saved default counts as edited,
   because the built-in text is what the page promises by default.
 - **Directed** uses saved defaults and any edit made for the next step, on every round.
+
+### Cross-vendor review of release 2 (GPT-6.3 Astra, read-only)
+22 findings: 1 blocker, 12 major, 9 minor. All four suites passed despite them. Two rules
+came out of the review and now govern every wording the user can change:
+- **The other answers go only where `{other answers}` is.** A cross review or revise whose
+  wording drops it shows a model nothing, so it reveals nothing (blind system prompt, no
+  `{who else was}`), and nothing in it counts as read (F1, F14 — the blocker).
+- **The user's own words are always sent.** A wording that drops `{question}`, `{message}`
+  or `{note}` gets the user's words added after it, so nothing typed is lost and the seen
+  rule stays true (F7, F8, F20).
+- **An edit for the next step is used by the first step that sends that wording**, and only
+  if the step's requests actually left the page. So in Directed it goes to one round, not all
+  (F4); Closing word cannot use up its edit by running as a first cross review, and is
+  offered only once a model has seen the room (F11); a step that failed inside the page keeps
+  the edit and the note (F21). The panel's copy says "used once, by the next step that needs it".
+- **A user writing another model's name into a blind wording** is the user telling it; the
+  page cannot unsay the user's words. It now warns, under the field, before anything is sent
+  (F6). C8 holds for everything the page itself inserts.
+- Also: Ask, and follow-ups and replies before the reveal, have editors (F9); an edit for the
+  next step does not follow into a new conversation (F10), and shows on the ask page; edited
+  replies and failed syntheses are marked in the download (F2, F3); a refused save says so
+  (F12); the per-model view includes answers still arriving (F13); keys with characters a
+  header cannot carry are refused at entry (F21); the dialog is named, warnings are tied to
+  their fields and announced, long blocks are keyboard-scrollable (F17, F18); step headers
+  wrap on a phone (F19); the hint names Closing word (F22); and the tests that missed these
+  now cover them (F14–F16).
