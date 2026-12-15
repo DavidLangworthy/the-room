@@ -146,10 +146,10 @@
           <button class="btn-solid" id="do-room" type="button">Send to the room</button>
         </div>
         <p class="say-hint" id="say-hint" hidden>Send to the room asks every model this. Or press
-          Cross review, Revise or Synthesize to send it with that step, as a note.</p>
+          Cross review, Revise, Synthesize or the closing word to send it with that step, as a note.</p>
       </div>
       <div class="next-more">
-        <label class="synth-by">Synthesis by <select id="synth-seat"></select></label>
+        <label class="synth-by">Synthesis <select id="synth-seat"></select></label>
         <span class="closing"><button class="linkish" id="do-exchange" type="button">Or a closing word</button></span>
       </div>
     </div>
@@ -262,9 +262,9 @@
 
     <p class="how-foot">You pay for each step you take, billed to you by OpenRouter. With all
       five seated, the common path — ask, cross review, revise, synthesize — is sixteen API
-      calls; Directed is twenty-one and costs around six dollars, more when the reasoning models
-      think longer. Most of the cost is prompt tokens, because every model re-reads the others at
-      each cross review. Unseat anyone you do not want in the room.</p>
+      calls; Directed is twenty-one. What a step costs depends mostly on how long the answers run,
+      and most of it is prompt tokens, because every model re-reads the others at each cross
+      review. The cost line under the conversation shows what OpenRouter actually billed. Unseat anyone you do not want in the room.</p>
 
     <button class="ask" id="how-start" type="button">Ask the room</button>
   </div>

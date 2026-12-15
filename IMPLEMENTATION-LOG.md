@@ -491,3 +491,15 @@ really depends on how much the user asks for. Also I like Claude as the default 
 - DEFAULT_SYNTHESIZER is now Claude ('opus'). A pick the user made is still remembered, so
   a browser where GPT was once chosen keeps GPT until Claude is chosen. v1 keeps GPT; the
   tests comparing Directed with v1 now name GPT explicitly.
+- Astra's short review (8 findings + 2 older ones reproduced on main, hold) — fixed: the box
+  hint names the closing word again (it also takes the draft as a note); a remembered pick
+  (from an import) shows on the bar at once; closing the box after sending puts focus on Send;
+  the box closes when a retry clears its words, and a new or reopened conversation starts with
+  it closed and nothing kept; the synthesis byline is just "Synthesized by <model>." (it had
+  claimed the default was "deliberately not the model that wrote this page", now untrue);
+  "Synthesis [by Claude]" instead of "Synthesis by by Claude"; How it works no longer quotes
+  "around six dollars". Older ones: a kept note now leaves the box once any model received it
+  (a cut-short answer counts), so it cannot go out twice; a kept note is tied to its
+  conversation, so a retry elsewhere cannot clear a fresh draft.
+- Not changed: the How it works diagram (site/how-it-works.svg, shared with v1) still shows
+  GPT writing the Directed synthesis. David asked that the diagram be left alone for now.

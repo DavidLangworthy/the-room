@@ -957,11 +957,9 @@ function metaLine(m) {
   return bits.join('  ·  ');
 }
 
-/** Who a synthesis is by, in words that stay true whoever the user picked. */
+/** Who a synthesis is by: just the model, true whoever picked it and whenever. */
 function synthByLine(seat) {
-  return seat === DEFAULT_SYNTHESIZER
-    ? `Synthesized by ${SEAT[seat].label} — deliberately not the model that wrote this page.`
-    : `Synthesized by ${SEAT[seat].label}, chosen for this synthesis.`;
+  return `Synthesized by ${SEAT[seat].label}.`;
 }
 
 /**

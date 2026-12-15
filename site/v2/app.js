@@ -225,7 +225,7 @@ async function retry(step, turn) {
     const h = hooks();
     h.onTurn = () => resetTurn(step, turn);   // only this answer gives way to the new attempt
     await E.retryTurn(state.conv, k, turn.id, h);
-    if (turn.ok) clearRetained(step);
+    clearRetained(step);                  // once any model received it, it has gone out
   } catch (e) {
     notice(`<b>That answer could not be tried again.</b> ${E.esc(e.message)}`);
   } finally {
@@ -238,9 +238,11 @@ async function retry(step, turn) {
 /** The note or message kept for a step has gone out once a model answered it: it leaves
  *  the box, unless the user has changed it since. */
 function clearRetained(step) {
-  if (answered(step) && state.retained && state.retained.step === step.id && $('say').value.trim() === state.retained.text) {
+  const r = state.retained;
+  if (E.received(step) && r && state.conv && r.conv === state.conv.id && r.step === step.id && $('say').value.trim() === r.text) {
     $('say').value = '';
     state.retained = null;
+    openSay(false);
   }
 }
 
@@ -467,7 +469,10 @@ function showEstimates() {
   }
 }
 function openSay(open) {
+  const f = document.activeElement;
+  const stranded = !open && !$('say-box').hidden && (!f || f === document.body || $('say-box').contains(f));
   $('say-box').hidden = !open;
+  if (stranded) $('do-send').focus({ preventScroll: true });
   $('do-send').setAttribute('aria-expanded', String(open));
   $('do-send').classList.toggle('open', open);
 }
@@ -494,6 +499,7 @@ function rememberSynth(id) {
   state.synthPick = id;
   if (state.store) state.store.setSetting('synthesizer', id).catch(() => {});
   fillAskPicker();
+  if (state.conv) { fillSynthPicker(); paintNext(); }
 }
 
 /** Any conversation can be kept (D12), even one whose every answer failed or was stopped:
@@ -581,8 +587,8 @@ async function barStep(spec) {
   const note = $('say').value.trim();
   if (note && spec.kind !== 'room') spec = Object.assign({}, spec, { userNote: note });
   const step = await doStep(spec);
-  if (note && answered(step)) { $('say').value = ''; openSay(false); paintNext(); }
-  else if (note && step) state.retained = { step: step.id, text: note };
+  if (note && E.received(step)) { $('say').value = ''; openSay(false); paintNext(); }
+  else if (note && step) state.retained = { conv: state.conv.id, step: step.id, text: note };
   return step;
 }
 
@@ -638,6 +644,8 @@ async function start() {
   $('run-question').focus();      // hiding the ask view drops focus to <body> otherwise
   $('ledger').hidden = true;
   $('say').value = '';
+  state.retained = null;
+  openSay(false);
   drawAll(state.conv);
   fillSynthPicker();
 
@@ -1320,6 +1328,8 @@ async function openConversation(id) {
   showView('run');
   $('run-question').textContent = conv.question;
   $('say').value = '';
+  state.retained = null;
+  openSay(false);
   drawAll(conv);
   modelChanges(conv);
   fillSynthPicker();
@@ -1822,7 +1832,7 @@ function init() {
     if (!text) { $('say').focus(); return; }
     doStep({ kind: 'room', text, note: NOTES.room }).then(step => {
       if (step && E.received(step)) { $('say').value = ''; openSay(false); paintNext(); }
-      else if (step) state.retained = { step: step.id, text };
+      else if (step) state.retained = { conv: state.conv.id, step: step.id, text };
     });
   };
   $('do-room').addEventListener('click', sendRoom);
