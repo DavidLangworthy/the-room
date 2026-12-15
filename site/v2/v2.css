@@ -42,36 +42,30 @@
 .next{margin-top:40px;padding:22px 22px 18px;background:var(--surface);border:1px solid var(--rule);
       border-radius:14px}
 .next-label{margin:0 0 14px;font-size:13px;color:var(--ink-2)}
-.next-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-.step-b{appearance:none;font:inherit;font-size:14px;font-weight:600;color:var(--ink);text-align:left;
-        background:var(--paper);border:1px solid var(--rule);border-radius:12px;padding:12px 16px;
-        cursor:pointer;display:flex;flex-direction:column;align-items:flex-start;gap:3px;width:100%;
+.next-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.step-b{appearance:none;font:inherit;font-size:14px;font-weight:600;color:var(--ink);text-align:center;
+        background:var(--paper);border:1px solid var(--rule);border-radius:12px;padding:13px 12px;
+        cursor:pointer;width:100%;white-space:nowrap;
         transition:border-color .16s,background .16s,box-shadow .16s}
-.step-b .step-hint{font-size:12px;font-weight:400;line-height:1.4;color:var(--ink-3)}
-/* the price sits on the card's last line, level across the row */
-.step-b .step-cost{margin-top:auto;padding-top:10px;min-height:1.5em;font-family:var(--mono);
-        font-size:11px;font-weight:400;color:var(--ink-3)}
 .step-b:hover:not(:disabled){border-color:var(--ink-3)}
 .step-b:disabled{opacity:.38;cursor:default}
 /* the next step on the common path */
 .step-b.on{background:var(--ink);color:var(--paper);border-color:var(--ink);
            box-shadow:0 0 0 4px color-mix(in srgb,var(--brass) 22%,transparent)}
-.step-b.on .step-hint,.step-b.on .step-cost{color:color-mix(in srgb,var(--paper) 72%,transparent)}
-/* Synthesize carries its model picker in the card's bottom corner */
-.synth-pick{position:relative;display:flex}
-.synth-pick .step-b{flex:1}
-.synth-pick .step-cost{padding-right:96px}
-.synth-pick select{position:absolute;right:10px;bottom:9px;max-width:calc(100% - 20px);font:inherit;font-size:12px;
-  color:var(--ink);background:var(--surface);border:1px solid var(--rule);border-radius:999px;padding:3px 8px;cursor:pointer}
-.synth-pick .step-b.on ~ select{color:var(--paper);background:transparent;
-  border-color:color-mix(in srgb,var(--paper) 35%,transparent)}
-.synth-pick select:disabled{opacity:.5;cursor:default}
-.say{display:flex;gap:10px;align-items:flex-end;margin-top:16px}
+/* Send with its box open */
+.step-b.open{border-color:var(--ink)}
+.say-box{margin-top:12px}
+.say{display:flex;gap:10px;align-items:flex-end}
 .say textarea{flex:1;min-height:48px}
 .say .btn-solid{white-space:nowrap}
 .say .btn-solid:disabled{opacity:.38;cursor:default}
-.next-more{margin:12px 0 0}
-.next-more .linkish{font-size:12px;text-decoration:underline;text-decoration-color:var(--rule);
+/* the quieter choices: who writes the synthesis, and the closing word */
+.next-more{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin:14px 0 0}
+.synth-by{font-size:12.5px;color:var(--ink-3)}
+.synth-by select{font:inherit;font-size:12.5px;color:var(--ink);background:var(--paper);border:1px solid var(--rule);
+  border-radius:999px;padding:3px 8px;margin-left:4px;cursor:pointer}
+.synth-by select:disabled{opacity:.5;cursor:default}
+.next-more .linkish{font-size:12.5px;text-decoration:underline;text-decoration-color:var(--rule);
                     text-underline-offset:3px;white-space:normal;text-align:left}
 .next-more .linkish:disabled{opacity:.4;cursor:default}
 
@@ -131,7 +125,7 @@
 .instr-role{font-family:var(--mono);font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
 .instr-msg.role-assistant .instr-pre{background:var(--surface)}
 
-@media(max-width:720px){ .next-row{grid-template-columns:1fr} }
+@media(max-width:560px){ .next-row{grid-template-columns:repeat(2,minmax(0,1fr))} }
 @media(max-width:640px){
   .next{padding:16px 14px 14px}
   .say{flex-direction:column;align-items:stretch}

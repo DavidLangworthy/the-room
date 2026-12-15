@@ -132,29 +132,26 @@
       <div class="key-left" id="key-left" hidden></div>
       <p class="pending" id="pending" hidden>Your edited instructions go with the next step you take.
         <button class="linkish" id="discard-pending" type="button">Discard them</button></p>
+      <!-- Four plain choices. What each does, and a rough guess at its cost, are in its tooltip. -->
       <div class="next-row">
-        <button class="step-b" id="do-review" type="button">Cross review
-          <span class="step-hint">each reads the others and responds</span>
-          <span class="step-cost"></span></button>
-        <button class="step-b" id="do-revise" type="button">Revise
-          <span class="step-hint">each rewrites its own answer</span>
-          <span class="step-cost"></span></button>
-        <span class="synth-pick">
-          <button class="step-b" id="do-synth" type="button">Synthesize
-            <span class="step-hint">one model combines it all</span>
-            <span class="step-cost"></span></button>
-          <label class="sr-only" for="synth-seat">Model that writes the synthesis</label>
-          <select id="synth-seat"></select>
-        </span>
+        <button class="step-b" id="do-review" type="button">Cross review</button>
+        <button class="step-b" id="do-revise" type="button">Revise</button>
+        <button class="step-b" id="do-synth" type="button">Synthesize</button>
+        <button class="step-b" id="do-send" type="button" aria-expanded="false" aria-controls="say-box">Send</button>
       </div>
-      <div class="say">
-        <label class="sr-only" for="say">A follow-up question or comment to the whole room</label>
-        <textarea id="say" rows="2" placeholder="A follow-up question or comment for every model…" autocomplete="off"></textarea>
-        <button class="btn-solid" id="do-room" type="button">Send to the room</button>
+      <div class="say-box" id="say-box" hidden>
+        <div class="say">
+          <label class="sr-only" for="say">A follow-up question or comment to the whole room</label>
+          <textarea id="say" rows="3" placeholder="A follow-up question or comment for every model…" autocomplete="off"></textarea>
+          <button class="btn-solid" id="do-room" type="button">Send to the room</button>
+        </div>
+        <p class="say-hint" id="say-hint" hidden>Send to the room asks every model this. Or press
+          Cross review, Revise, Synthesize or the closing word to send it with that step, as a note.</p>
       </div>
-      <p class="say-hint" id="say-hint" hidden>Send to the room asks every model this. Or press
-        Cross review, Revise, Synthesize or the closing word to send it with that step, as a note.</p>
-      <p class="next-more"><button class="linkish" id="do-exchange" type="button">Or a closing word: each answers what was put to it by name, and says the one thing to keep</button></p>
+      <div class="next-more">
+        <label class="synth-by">Synthesis <select id="synth-seat"></select></label>
+        <span class="closing"><button class="linkish" id="do-exchange" type="button">Or a closing word</button></span>
+      </div>
     </div>
 
     <div class="ledger-strip" id="ledger" hidden></div>
@@ -213,9 +210,9 @@
         <thead><tr><th>Seat</th><th>Model</th><th>Chosen because</th></tr></thead>
         <tbody>
           <tr class="seat-opus"><th scope="row"><span class="dot"></span>Claude <em>Anthropic</em></th>
-            <td><code>claude-fable-5.2</code></td><td>Highest aggregate reasoning score of the five.</td></tr>
+            <td><code>claude-fable-5.2</code></td><td>Highest aggregate reasoning score of the five. Writes the synthesis unless you pick another model.</td></tr>
           <tr class="seat-sol"><th scope="row"><span class="dot"></span>GPT <em>OpenAI</em></th>
-            <td><code>gpt-6.3-astra</code></td><td>The GPT-6.3 flagship. Writes the synthesis unless you pick another model.</td></tr>
+            <td><code>gpt-6.3-astra</code></td><td>The GPT-6.3 flagship.</td></tr>
           <tr class="seat-gemini"><th scope="row"><span class="dot"></span>Gemini <em>Google</em></th>
             <td><code>gemini-4-carbon</code></td><td>The strongest Gemini 4 model on aggregate reasoning.</td></tr>
           <tr class="seat-grok"><th scope="row"><span class="dot"></span>Grok <em>xAI</em></th>
@@ -259,15 +256,15 @@
 
       <dt>The synthesizer reads the record, not its own side.</dt>
       <dd>It gets fresh context and the whole conversation, and is told not to take a majority
-        vote or average anyone into blandness. You choose which model writes it. The default, GPT,
-        is deliberately not the model that wrote this page.</dd>
+        vote or average anyone into blandness. You choose which model writes it; Claude, unless you
+        pick another.</dd>
     </dl>
 
     <p class="how-foot">You pay for each step you take, billed to you by OpenRouter. With all
       five seated, the common path — ask, cross review, revise, synthesize — is sixteen API
-      calls; Directed is twenty-one and costs around six dollars, more when the reasoning models
-      think longer. Most of the cost is prompt tokens, because every model re-reads the others at
-      each cross review. Unseat anyone you do not want in the room.</p>
+      calls; Directed is twenty-one. What a step costs depends mostly on how long the answers run,
+      and most of it is prompt tokens, because every model re-reads the others at each cross
+      review. The cost line under the conversation shows what OpenRouter actually billed. Unseat anyone you do not want in the room.</p>
 
     <button class="ask" id="how-start" type="button">Ask the room</button>
   </div>

@@ -37,7 +37,8 @@ const NAMES = id => [E.SEAT[id].label, E.SEAT[id].short, E.SEAT[id].vendor, slug
 /* 1. Directed sends exactly what v1's Deliberate sent ---------------------------- */
 await test('Directed sends what v1 Deliberate sends (21 requests, all bodies equal)', async () => {
   const { stub, conv, hooks } = room(defaultScript, ALL, 'directed');
-  const outcome = await E.runDirected(conv, hooks, undefined);
+  // v1 has GPT write the synthesis; release 5 makes Claude the default, so name GPT here.
+  const outcome = await E.runDirected(conv, hooks, 'sol');
   check(outcome === 'done', `outcome ${outcome}`);
   const got = stub.calls.map(c => ({ url: c.url, auth: c.auth, body: c.body }));
   check(got.length === fixture.requests.length, `${got.length} requests, fixture has ${fixture.requests.length}`);

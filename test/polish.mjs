@@ -163,6 +163,15 @@ await test('A 402 from the stub reaches the turn with OpenRouter\'s reason intac
   check(st.turns.every(t => !t.ok) && E.stepBudgetProblem(st).kind === 'credits', 'not recognised end to end');
 });
 
+await test('Claude writes the synthesis unless the user picks another seated model', async () => {
+  check(E.synthesizerFor(['opus', 'sol', 'gemini'], null) === 'opus', 'Claude is not the default');
+  check(E.synthesizerFor(['opus', 'sol'], 'sol') === 'sol', 'a pick was ignored');
+  check(E.synthesizerFor(['sol', 'gemini'], null) === 'sol', 'without Claude, the first seat');
+  check(E.synthesizerFor(['opus', 'gemini'], 'sol') === 'opus', 'an unseated pick was used');
+  check(E.synthesizerFor(['gemini', 'opus', 'sol'], null) === 'opus', 'Claude not first: still Claude');
+  check(E.synthByLine('opus') === 'Synthesized by Claude (Anthropic).' && !/deliberately/.test(E.synthByLine('sol')), 'byline');
+});
+
 console.log(results.join('\n'));
 console.log(failures ? `\n${failures} FAILED` : '\nAll release 4 engine tests passed.');
 process.exit(failures ? 1 : 0);

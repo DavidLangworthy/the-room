@@ -96,7 +96,7 @@ await test('Directed uses saved defaults on every step, and is unchanged without
   check(stub.calls.at(-1).body.messages[0].content.startsWith('MY-SYNTH ===== ROUND: Independent'), 'synthesis ignored the default');
   check(E.editedKeys(conv.steps[0]).join() === 'blind', 'Ask not marked edited');
   const b = room();
-  await E.runDirected(b.conv, { key: 'k' }, undefined, () => {}, {});
+  await E.runDirected(b.conv, { key: 'k' }, 'sol', () => {}, {});   // v1 has GPT write the synthesis
   check(JSON.stringify(b.stub.calls.map(c => c.body)) === JSON.stringify(fixture.requests.map(r => r.body)),
     'Directed with no defaults no longer matches v1');
 });
