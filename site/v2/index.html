@@ -85,7 +85,12 @@
       <label class="synth-ask" id="synth-ask-wrap" hidden>Synthesis
         <select id="synth-ask" aria-label="Model that writes the synthesis"></select></label>
       <button class="linkish instr-link" id="open-instr-ask" type="button">Instructions</button>
-      <button class="ask" id="run" type="button">Ask the room</button>
+      <button class="ask" id="run" type="button" aria-describedby="ask-needs">Ask the room</button>
+    </div>
+    <div class="ask-needs" id="ask-needs" hidden>
+      <p>Connect to OpenRouter first. The models are reached through your OpenRouter account,
+        and you only do this once on this device.</p>
+      <button class="btn-solid ask-connect" id="ask-connect" type="button">Connect to OpenRouter</button>
     </div>
     <p class="pending" id="pending-ask" hidden>Your edited instructions go with your question.
       <button class="linkish" id="discard-pending-ask" type="button">Discard them</button></p>
@@ -266,46 +271,55 @@
 
 <!-- ============================ DIALOGS ============================ -->
 <dialog id="key-dialog" aria-labelledby="key-title" aria-describedby="key-state">
-  <form method="dialog" class="dlg">
+  <form method="dialog" class="dlg" id="key-form" data-stage="choose">
     <h3 id="key-title">Connect to OpenRouter</h3>
-    <p class="dlg-note">The room reaches all five models through OpenRouter, which bills you
-      directly. There are two ways to connect; you only need one.</p>
     <p class="key-state" id="key-state" role="status"></p>
 
-    <section class="way" aria-labelledby="way-signin">
-      <h4 id="way-signin"><span class="way-n">1</span>Sign in to OpenRouter
-        <span class="way-tag">easiest</span></h4>
-      <p class="dlg-note">You sign in at openrouter.ai, approve a key for this page, and come
-        straight back here. No copying and pasting.</p>
-      <div class="connect">
-        <label class="connect-limit">Spending limit $<input id="connect-limit" type="number" min="1"
-          max="999999" step="1" value="10" inputmode="numeric"></label>
-        <button class="btn-solid" id="connect-or" type="button" autofocus>Connect to OpenRouter</button>
+    <!-- First: choose how. Then only that way is shown. -->
+    <div class="stage stage-choose">
+      <p class="dlg-note">The room reaches all five models through OpenRouter, which bills you
+        directly. How would you like to connect?</p>
+      <div class="ways" role="group" aria-label="Ways to connect">
+        <button class="way-pick" id="pick-signin" type="button">
+          <span class="way-title">Sign in with my OpenRouter account <span class="way-tag">easiest</span></span>
+          <span class="way-desc">Sign in at openrouter.ai and come straight back. No key to copy.</span>
+        </button>
+        <button class="way-pick" id="pick-paste" type="button">
+          <span class="way-title">Paste a key I already have</span>
+          <span class="way-desc">A key you made at openrouter.ai/keys.</span>
+        </button>
       </div>
-    </section>
+    </div>
 
-    <div class="way-or" aria-hidden="true"><span>or</span></div>
+    <div class="stage stage-signin">
+      <button class="linkish way-back" type="button" data-back>&#8592; Other ways to connect</button>
+      <p class="dlg-note">You sign in at openrouter.ai, approve a key for this page with the spending
+        limit below (you can change it there), and come straight back here.</p>
+      <label class="connect-limit">Spending limit $<input id="connect-limit" type="number" min="1"
+        max="999999" step="1" value="20" inputmode="numeric"></label>
+    </div>
 
-    <section class="way" aria-labelledby="way-key">
-      <h4 id="way-key"><span class="way-n">2</span>Paste a key you already have</h4>
-      <p class="dlg-note">Make one at
-        <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">openrouter.ai/keys</a>
-        and paste it here.</p>
-      <div class="key-row">
-        <label class="sr-only" for="key">OpenRouter API key</label>
-        <input id="key" type="password" placeholder="sk-or-v1-…" autocomplete="off" spellcheck="false">
-        <button value="save" class="btn-quiet" id="save-key" type="submit">Use this key</button>
-      </div>
-    </section>
+    <div class="stage stage-paste">
+      <button class="linkish way-back" type="button" data-back>&#8592; Other ways to connect</button>
+      <p class="dlg-note">Paste a key from
+        <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">openrouter.ai/keys</a>.</p>
+      <label class="sr-only" for="key">OpenRouter API key</label>
+      <input id="key" type="password" placeholder="sk-or-v1-…" autocomplete="off" spellcheck="false">
+    </div>
 
-    <label class="check"><input type="checkbox" id="remember">
-      <span>Stay connected on this device (the key is kept in this browser)</span></label>
-    <p class="dlg-note quiet">Either way, the key is sent only to <code>openrouter.ai</code>, in the
-      <code>Authorization</code> header, by this tab.</p>
+    <div class="stage stage-signin stage-paste">
+      <label class="check"><input type="checkbox" id="remember">
+        <span>Stay connected on this device (the key is kept in this browser)</span></label>
+      <p class="dlg-note quiet">The key is sent only to <code>openrouter.ai</code>, in the
+        <code>Authorization</code> header, by this tab.</p>
+    </div>
+
     <menu>
       <button value="clear" class="btn-quiet" id="clear-key" type="button">Disconnect</button>
       <span class="spacer"></span>
       <button value="cancel" class="btn-quiet" id="key-close" type="submit">Close</button>
+      <button class="btn-solid stage stage-signin" id="connect-or" type="button">Connect to OpenRouter</button>
+      <button value="save" class="btn-solid stage stage-paste" id="save-key" type="submit">Use this key</button>
     </menu>
   </form>
 </dialog>

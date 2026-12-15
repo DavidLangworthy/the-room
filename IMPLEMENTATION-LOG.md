@@ -408,3 +408,19 @@ choose each step' words."
   for a stored key that cannot be used, so it can be removed; the dialog is described by its
   status line and, once connected, opens with Close focused; two error messages named the old
   button.
+
+## After release: connecting, second pass (David's request)
+"Make the ask the room greyed out or something until there is a connection. Make the default
+something reasonable like $20. The 1 2 look like steps not alternates. Maybe make this a flow
+where a user makes the choice then sees the rest."
+- **Ask the room** is disabled (greyed) until this browser is connected. Below the controls a
+  short panel says why and carries the **Connect to OpenRouter** button; it disappears once
+  connected and comes back on Disconnect.
+- **The spending limit** for signing in defaults to $20.
+- **The dialog is a choice, then the rest.** It opens on "How would you like to connect?" with
+  two cards, "Sign in with my OpenRouter account" (easiest) and "Paste a key I already have".
+  Choosing one shows only that way, with "Other ways to connect" to go back. "Stay connected
+  on this device" appears in either way. Enter in the limit signs in; Enter in the key box uses
+  the key.
+- The preview's header wraps to two rows below 1100px: with five items its Preview tag
+  overlapped the logo at laptop widths.

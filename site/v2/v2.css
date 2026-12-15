@@ -219,27 +219,41 @@ body.history-open .hist-scrim{display:block;position:fixed;inset:0;z-index:19;
 .said.unreceived{opacity:.7;border-style:dashed}
 
 /* ------------------------------------------------------ connect to OpenRouter ----
-   Two ways to connect, side by side in weight: sign in (easiest), or paste a key. */
+   First choose how to connect; then only that way is shown. */
 .key-state{margin:0 0 14px;font-size:13px;color:var(--ink);font-weight:550}
 .key-state:empty{display:none}
-.way{border:1px solid var(--rule);border-radius:12px;padding:14px 16px 16px;background:var(--paper)}
-.way h4{margin:0 0 6px;font-size:14.5px;font-weight:620;letter-spacing:-.01em;display:flex;
-  align-items:center;gap:9px;flex-wrap:wrap}
-.way-n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;flex:none;
-  background:var(--ink);color:var(--paper);font-size:12px;font-weight:600}
-.way-tag{font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;
+#key-form .stage{display:none}
+#key-form[data-stage="choose"] .stage-choose,
+#key-form[data-stage="signin"] .stage-signin,
+#key-form[data-stage="paste"] .stage-paste{display:block}
+#key-form[data-stage="signin"] menu .stage-signin,
+#key-form[data-stage="paste"] menu .stage-paste{display:inline-flex}
+.ways{display:grid;gap:10px;margin-top:4px}
+.way-pick{appearance:none;font:inherit;text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:4px;
+  background:var(--paper);border:1px solid var(--rule);border-radius:12px;padding:14px 16px;color:var(--ink);
+  transition:border-color .16s,box-shadow .16s}
+.way-pick:hover{border-color:var(--ink-3)}
+.way-pick:first-child{border-color:color-mix(in srgb,var(--sol) 45%,var(--rule))}
+.way-title{font-size:14.5px;font-weight:620;letter-spacing:-.01em;display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.way-desc{font-size:13px;color:var(--ink-2)}
+.way-tag{font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;font-weight:500;
   color:var(--sol);border:1px solid color-mix(in srgb,var(--sol) 45%,var(--rule));border-radius:999px;padding:1px 8px}
-.way .dlg-note{margin-bottom:12px}
-.way .connect{margin:0;justify-content:space-between}
-.way-or{display:flex;align-items:center;gap:12px;margin:12px 0;font-size:12px;color:var(--ink-3);
-  text-transform:uppercase;letter-spacing:.1em}
-.way-or::before,.way-or::after{content:"";flex:1;height:1px;background:var(--rule)}
-.key-row{display:flex;gap:8px;align-items:stretch}
-.key-row input[type="password"]{flex:1;min-width:0;width:auto}
-.key-row .btn-quiet{white-space:nowrap;justify-content:center}
+.way-back{font-size:12.5px;margin:0 0 12px;text-decoration:underline;text-decoration-color:var(--rule);text-underline-offset:3px}
+#key-form .connect-limit{font-size:13.5px}
+#key-form .connect-limit input{width:6.5em}
 #key-dialog .check{margin-top:16px}
-@media(max-width:640px){
-  .way .connect{flex-direction:column;align-items:stretch}
-  .way .connect .btn-solid{width:100%}
-  .key-row{flex-direction:column}
+#key-dialog menu{flex-wrap:wrap}
+
+/* Ask the room waits for a connection: greyed, with Connect beside it. */
+.ask-needs{display:flex;align-items:center;justify-content:flex-end;gap:12px 18px;flex-wrap:wrap;
+  margin:16px 0 0;padding:14px 16px;background:var(--surface);border:1px solid var(--rule);border-radius:14px}
+.ask-needs p{margin:0;font-size:13px;line-height:1.5;color:var(--ink-2);flex:1;min-width:min(240px,100%)}
+.ask-connect{padding:11px 22px;font-size:14px;white-space:nowrap}
+@media(max-width:640px){ .ask-connect{width:100%} }
+
+/* The preview's header holds five items: let it take two rows before they collide. */
+@media(max-width:1100px){
+  .bar-in{flex-wrap:wrap;row-gap:10px}
+  .bar-right{width:100%;justify-content:flex-end}
+}
 }

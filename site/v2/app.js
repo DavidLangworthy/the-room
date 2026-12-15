@@ -1451,6 +1451,9 @@ function paintKey() {
   $('key-dot').classList.toggle('set', !!state.key);
   $('key-btn-label').textContent = state.key ? 'Connected' : 'Connect';
   $('tagline').textContent = state.key ? '' : ' — connect your OpenRouter account';
+  // Until there is a connection, Ask the room is greyed out and Connect stands beside it.
+  $('run').disabled = !state.key;
+  $('ask-needs').hidden = !!state.key;
 }
 function keyState() {
   $('key-state').textContent = state.key
@@ -1463,7 +1466,16 @@ const keyOk = k => /^[\x21-\x7e]+$/.test(k);
 const KEY_BAD = 'That key has a character a key cannot contain (a space, or "…" from a shortened ' +
   'copy). Copy the whole key again from openrouter.ai/keys.';
 
-function openKey(msg) {
+/** The dialog first asks how to connect, then shows only that way: sign in, or paste a key. */
+function setKeyStage(stage) {
+  $('key-form').dataset.stage = stage;
+  if (stage === 'signin') $('connect-or').focus();
+  else if (stage === 'paste') $('key').focus();
+  else if (state.key) $('key-close').focus();
+  else $('pick-signin').focus();
+}
+
+function openKey(msg, stage = 'choose') {
   $('key-dialog').returnValue = '';          // a previous Save must not count for this opening
   $('key').value = state.key;
   // Staying connected is the default for a new key (the design's "stay connected on this
@@ -1474,8 +1486,7 @@ function openKey(msg) {
   // Disconnect whenever there is something to forget, a stored key that cannot be used included.
   $('clear-key').hidden = !state.key && !state.badStoredKey;
   $('key-dialog').showModal();
-  // Once connected, the next thing to do is close; until then, it is to connect.
-  if (state.key) $('key-close').focus();
+  setKeyStage(stage);
 }
 function loadPrefs() {
   try {
@@ -1611,10 +1622,21 @@ function init() {
     if (state.busy || savesPending > 0) { e.preventDefault(); e.returnValue = ''; }
   });
   $('connect-or').addEventListener('click', connectOpenRouter);
-  // Enter in the spending limit means "connect", never the paste option below it.
+  // Enter in the spending limit means "connect"; Enter in the key box means "use this key".
   $('connect-limit').addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); connectOpenRouter(); }
   });
+  $('key').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); $('save-key').click(); }
+  });
+  $('pick-signin').addEventListener('click', () => setKeyStage('signin'));
+  $('pick-paste').addEventListener('click', () => setKeyStage('paste'));
+  document.querySelectorAll('[data-back]').forEach(b => b.addEventListener('click', () => {
+    $('key-state').textContent = '';
+    keyState();
+    setKeyStage('choose');
+  }));
+  $('ask-connect').addEventListener('click', () => openKey());
   finishConnect();
   // An installed app keeps its storage longer, so suggest it when the page runs in a tab.
   if (!matchMedia('(display-mode: standalone)').matches && !navigator.standalone) $('hist-install').hidden = false;
@@ -1689,7 +1711,7 @@ function init() {
     const k = $('key').value.trim();
     if (!k) {
       e.preventDefault();
-      $('key-state').textContent = 'Paste a key first, or use Connect to OpenRouter above.';
+      $('key-state').textContent = 'Paste a key first, or go back and sign in instead.';
       $('key').focus();
     } else if (!keyOk(k)) {
       e.preventDefault();
