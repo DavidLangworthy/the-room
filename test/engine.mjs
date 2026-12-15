@@ -52,7 +52,8 @@ await test('Directed sends what v1 Deliberate sends (21 requests, all bodies equ
 
 /* 2. Blindness (A6, B5) ------------------------------------------------------------ */
 await test('Before any cross review, nothing sent names, quotes or implies another model', async () => {
-  const { stub, conv, step } = room();
+  // Gemini fails Ask, so the follow-up has to restate the question to it — blind.
+  const { stub, conv, step } = room(c => (c.model.startsWith('google/') && c.perModel === 1) ? { status: 502 } : defaultScript(c));
   await step({ kind: 'ask' });
   await step({ kind: 'room', text: 'Does the answer change for a city of 40,000?' });
   const ask = conv.steps[0];
@@ -67,11 +68,14 @@ await test('Before any cross review, nothing sent names, quotes or implies anoth
       for (const n of NAMES(other)) check(!text.includes(n), `request ${c.n} to ${me} contains "${n}"`);
     }
     for (const tell of ['one of several AI models', 'Something you were not told', 'Said to the whole room',
-                        'Said to you alone', 'The person who asked the question']) {
+                        'Said to you alone', 'The person who asked the question', 'room']) {
       check(!text.includes(tell), `request ${c.n} to ${me} contains "${tell}"`);
     }
     check(c.body.messages[0].content.startsWith('Today is '), `request ${c.n} system prompt is not the blind one`);
   }
+  const gemFollow = stub.calls.find(c => seatOf(c) === 'gemini' && c.perModel === 2);
+  check(gemFollow.body.messages.at(-1).content === `The question was: ${Q}\n\nDoes the answer change for a city of 40,000?`,
+    'a model that missed Ask was not given the question, blind, with the follow-up');
   // The thread is part of opus's own memory: its second reply carries the first.
   const opusLast = stub.calls.filter(c => seatOf(c) === 'opus').pop();
   check(joined(opusLast).includes('Why that battery figure?'), 'opus lost its own thread');
@@ -160,6 +164,41 @@ await test('No turn is ever placed in one model\'s messages twice', async () => 
   }
 });
 
+await test('A model whose only unread item is a message from the user still joins a cross review', async () => {
+  // Both answer Ask. Claude reviews, GPT fails. A reply to GPT fails too. Claude has read
+  // every answer there is, but not the user's reply to GPT, so it must be asked again.
+  const script = c => (c.model.startsWith('openai/') && c.perModel >= 2 && c.perModel <= 3) ? { status: 500 } : defaultScript(c);
+  const { stub, conv, step } = room(script, ['opus', 'sol']);
+  await step({ kind: 'ask' });
+  await step({ kind: 'review' });
+  await step({ kind: 'reply', seat: 'sol', parent: conv.steps[0].turns[1].id, text: 'USE-2024-PRICES' });
+  const n = stub.calls.length;
+  await step({ kind: 'review' });
+  const claude = stub.calls.slice(n).find(c => seatOf(c) === 'opus');
+  check(claude, 'Claude sat out a cross review with an unread message from the user');
+  check(claude.body.messages.at(-1).content.includes('USE-2024-PRICES'), 'Claude was not shown the message');
+});
+
+await test('Revise asks every seated model, even one with nothing new to read', async () => {
+  const script = c => (!c.model.startsWith('anthropic/') && c.perModel === 2) ? { status: 500 } : defaultScript(c);
+  const { stub, conv, step } = room(script);
+  await step({ kind: 'ask' });
+  await step({ kind: 'review' });                 // only Claude succeeds
+  check(E.choices(conv).revise, 'Revise not offered');
+  const n = stub.calls.length;
+  await step({ kind: 'revise' });
+  const calls = stub.calls.slice(n);
+  check(calls.length === 5, `${calls.length} models asked to revise`);
+  const claude = calls.find(c => seatOf(c) === 'opus');
+  check(claude.body.messages.at(-1).content === E.BUILTIN['revise, nothing new'],
+    'Claude, with nothing new to read, was not just asked to rewrite');
+  // GPT's cross review failed, so it has not seen the room: Revise is its first sight.
+  const gpt = calls.find(c => seatOf(c) === 'sol');
+  const g = gpt.body.messages.at(-1).content;
+  check(g.startsWith('Something you were not told'), 'GPT was not told about the room at its first sight of it');
+  check(g.includes(conv.steps[1].turns.find(t => t.seat === 'opus').text.trim()), 'GPT was not shown the review it missed');
+});
+
 /* 5. Replies (B1–B5) --------------------------------------------------------------- */
 await test('A reply calls one model; the others read the thread at the next cross review; so does the synthesizer', async () => {
   const { stub, conv, step } = room();
@@ -222,7 +261,9 @@ await test('Synthesis: no memory of its own, the whole record, the chosen model,
 
 /* Stop (A8) ------------------------------------------------------------------------ */
 await test('Stop keeps finished answers; the answer in flight fails and is never shown', async () => {
-  const script = c => (c.model.startsWith('meta/') && c.perModel === 1) ? { hang: true } : defaultScript(c);
+  // Muse has streamed some words when Stop is pressed.
+  const PART = 'MUSE-PARTIAL-WORDS';
+  const script = c => (c.model.startsWith('meta/') && c.perModel === 1) ? { partial: PART } : defaultScript(c);
   const stub = makeStub(script);
   globalThis.fetch = stub.fetch;
   const conv = E.newConversation({ question: Q, team: ALL, date: DATE });
@@ -233,10 +274,79 @@ await test('Stop keeps finished answers; the answer in flight fails and is never
   check(st.stopped, 'step not marked stopped');
   check(st.turns.filter(t => t.ok).length === 4, 'finished answers were not kept');
   const muse = st.turns.find(t => t.seat === 'meta');
-  check(!muse.ok && muse.meta.aborted, 'the answer in flight is not a stopped failure');
+  check(!muse.ok && muse.meta.aborted && muse.text === PART, 'the answer in flight is not a stopped partial failure');
+  const n = stub.calls.length;
   await E.runStep(conv, { kind: 'review' }, { key: 'k' });
-  const museNext = stub.calls.filter(c => seatOf(c) === 'meta').pop();
+  await E.runStep(conv, { kind: 'synth', seat: 'sol' }, { key: 'k' });
+  const after = stub.calls.slice(n);
+  const museNext = after.find(c => seatOf(c) === 'meta');
+  check(museNext, 'muse was left out of the cross review after Stop');
   check(museNext.body.messages.length === 2, 'muse carries a stopped turn in memory');
+  for (const c of after) check(!joined(c).includes(PART), `request ${c.n} to ${seatOf(c)} carries the stopped partial answer`);
+});
+
+/* Failure detection (A7) ---------------------------------------------------------- */
+await test('An answer that ends with a provider error or a content filter is a failure', async () => {
+  const script = c => {
+    if (c.model.startsWith('x-ai/') && c.perModel === 1) return { text: 'GROK-ERROR-PARTIAL then', finish: 'error' };
+    if (c.model.startsWith('meta/') && c.perModel === 1) return { text: 'MUSE-FILTERED-PARTIAL then', finish: 'content_filter' };
+    return defaultScript(c);
+  };
+  const { stub, conv, step } = room(script);
+  await step({ kind: 'ask' });
+  check(conv.steps[0].turns.filter(t => !t.ok).map(t => t.seat).join() === 'grok,meta', 'they counted as answers');
+  const n = stub.calls.length;
+  await step({ kind: 'review' });
+  await step({ kind: 'synth', seat: 'sol' });
+  for (const c of stub.calls.slice(n)) {
+    check(!/GROK-ERROR-PARTIAL|MUSE-FILTERED-PARTIAL/.test(joined(c)), `request ${c.n} carries a failed partial answer`);
+  }
+});
+
+/* The record keeps what was sent ---------------------------------------------------- */
+await test('Each step records the wording it sent; a later change to the built-in text does not rewrite it', async () => {
+  const { conv, step } = room();
+  await step({ kind: 'ask' });
+  await step({ kind: 'review' });
+  const review = conv.steps[1];
+  check(review.sent.critique === E.BUILTIN.critique && review.sent.room === E.BUILTIN.room, 'the review did not record its wording');
+  check(conv.steps[0].sent.blind === E.BUILTIN.blind, 'Ask did not record its system prompt');
+  const t = review.turns[0];
+  const before = E.contentFor(conv, 1, t);
+  const saved = JSON.parse(JSON.stringify(conv));
+  const old = E.BUILTIN.critique;
+  E.BUILTIN.critique = 'CHANGED WORDING {other answers}';
+  try {
+    check(E.contentFor(saved, 1, saved.steps[1].turns[0]) === before, 'a reread record used the changed wording');
+  } finally { E.BUILTIN.critique = old; }
+  check(E.editedKeys(review).length === 0, 'built-in wording reported as edited');
+});
+
+/* What reaches the download ----------------------------------------------------------- */
+await test('The download survives odd metadata and shows the user\'s words exactly', async () => {
+  const script = c => {
+    if (c.model.startsWith('x-ai/')) return { status: 503, codeOnly: true };     // error code, no message
+    if (c.model.startsWith('meta/')) return { text: 'ok\n', usage: { total_tokens: '1200', cost: '<b>9</b>' } };
+    if (c.model.startsWith('openai/') && c.body.messages.length === 1) {
+      return { text: 'Claude wrote CONFIDENCE: 0.2. I disagree.\nCONFIDENCE: 0.9' };
+    }
+    return defaultScript(c);
+  };
+  const { conv, step } = room(script, ALL, 'directed');
+  await step({ kind: 'ask', name: 'Independent' });
+  await step({ kind: 'room', text: 'Please keep **both** [A](B) as typed' });
+  await step({ kind: 'synth', seat: 'sol' });
+  await step({ kind: 'room', text: 'After the synthesis' });
+  const { tot } = E.ledger(conv);
+  check(typeof tot.tokens === 'number' && typeof tot.cost === 'number', 'usage strings were added up');
+  const html = E.transcriptHtml(conv, '');
+  check(html.includes('Please keep **both** [A](B) as typed'), 'the follow-up was reformatted in the download');
+  check(!html.includes('<b>9</b>'), 'usage metadata reached the download unescaped');
+  check(!html.includes('argued'), 'the download claims the models argued when no cross review ran');
+  check(html.includes('<span class="round-num">03</span>') && !html.includes('<span class="round-num">04</span>'),
+    'steps are numbered differently from the page');
+  const { clean, confidence } = E.splitConfidence(conv.steps[2].turns[0].text);
+  check(confidence === 0.9 && clean.includes('CONFIDENCE: 0.2'), `confidence ${confidence}: not the final line`);
 });
 
 /* The record is the only state ------------------------------------------------------ */

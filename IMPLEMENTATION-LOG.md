@@ -59,17 +59,41 @@ the doc wins and the disagreement is a bug.
     anything, which is what v1's own notice ("rather than synthesizing nothing") intends.
 
 ### Judgment calls of my own
-- **Who sits a cross review out**: a model with no other model's answer to read. An unread
-  user message alone does not seat it (it would be told about "other models" with none shown).
-- **Revise is for models with an answer of their own and something new to read.** The doc
-  says "every seated model"; a model that has never answered has nothing to rewrite, and one
-  with nothing new would be asked to rewrite in light of nothing. Both sit it out. Revise is
-  therefore offered when at least two models have answered and someone has something unread.
+- **Who sits a cross review out**: a model with nothing unread. A model not yet shown the
+  room also needs another model's answer to read, since the step that reveals the room is
+  about the others' answers; once revealed, an unread message from the user is enough.
+  *(Changed after review F2: at first an unread user message never counted.)*
+- **Revise asks every seated model** (A10). One with nothing new gets the draft sentence
+  alone (`revise, nothing new`). The only one left out is a model not yet shown the room with
+  no other answer to see. Revise is offered whenever two models have answered.
+  *(Changed after review F3: at first it skipped models with nothing new or no answer.)*
 - **Cross review wording per model**: Critique until that model has seen the room, then
   Reconsider. A "closing word" link runs Exchange (Critique for anyone not yet revealed).
 - **One step at a time.** While a step runs, the step buttons and Reply are disabled.
 - **The turn count** in the ledger counts usable answers, syntheses included. Money counts
   every billed turn, as in v1.
+
+### Cross-vendor review, round 1 (GPT-6.3 Astra via Codex, read-only)
+15 findings: 2 blockers, 5 major, 8 minor. All fixed in one commit, each with a test that
+fails on the reviewed code (except F8, which strengthened a test of behaviour that was right).
+- **F1** (blocker) The restatement "The question put to the room was" reached a model before
+  the reveal, through a follow-up or reply after it failed Ask. Before the reveal it now reads
+  "The question was: ..." (`restate, blind`).
+- **F6** (blocker, inherited from v1) A stream ending in `finish_reason: "error"` or
+  `"content_filter"` with no separate error counted as a whole answer. Both are failures now.
+  Version 1 still has this; it is not changed here because version 1 is the live default.
+- **F10** Each step now records the wording of every template it sent (`step.sent`), so a
+  reread conversation uses the words actually sent, not the current built-ins. This also
+  carries release 2's edited instructions.
+- **F2, F3** participation rules, above. **F4** Directed's synthesizer is chosen on the ask
+  page before the run. **F5** reply drafts survive other steps and printing.
+- **F7, F8** the blindness and Stop tests now cover a failed Ask followed by a follow-up, and a
+  partial answer streamed before Stop.
+- **F9, F14** error codes and usage figures from responses are coerced or ignored unless they
+  are what they claim to be. **F11** the user's own words are escaped, not formatted, in the
+  download, as on the page. **F12** the download numbers steps as the page does and claims an
+  argument only if one ran. **F13** only the synthesis's last line is its confidence.
+  **F15** Save as PDF and Download work for any conversation with a step in it.
 
 ### Open decisions built to the doc's recommendation
 - Other models read a reply thread at the next cross review or revise (B4).

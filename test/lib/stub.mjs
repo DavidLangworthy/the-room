@@ -20,6 +20,18 @@ export function makeStub(script = defaultScript) {
                    auth: (opts.headers || {}).Authorization };
     calls.push(call);
     const plan = script(call) || {};
+    if (plan.partial) {
+      // Stream the first words, then hang until the request is aborted.
+      const enc = new TextEncoder();
+      const stream = new ReadableStream({
+        start(ctl) {
+          ctl.enqueue(enc.encode(`data: ${JSON.stringify({ model, choices: [{ delta: { content: plan.partial } }] })}\n\n`));
+          const fail = () => { const e = new Error('The operation was aborted.'); e.name = 'AbortError'; ctl.error(e); };
+          if (opts.signal) opts.signal.addEventListener('abort', fail);
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }
     if (plan.hang) {
       return new Promise((_, reject) => {
         const fail = () => { const e = new Error('The operation was aborted.'); e.name = 'AbortError'; reject(e); };
@@ -28,7 +40,8 @@ export function makeStub(script = defaultScript) {
       });
     }
     if (plan.status && plan.status !== 200) {
-      return new Response(JSON.stringify({ error: { message: `stub failure ${plan.status}`, code: plan.status } }),
+      const error = plan.codeOnly ? { code: plan.status } : { message: `stub failure ${plan.status}`, code: plan.status };
+      return new Response(JSON.stringify({ error }),
         { status: plan.status, headers: { 'content-type': 'application/json' } });
     }
     const text = plan.text ?? `Answer from ${model}, call ${call.perModel}.`;
@@ -36,7 +49,7 @@ export function makeStub(script = defaultScript) {
     const frames = pieces.map(p => ({ model, provider: 'Stub',
       choices: [{ delta: { content: p } }] }));
     frames.push({ model, choices: [{ delta: {}, finish_reason: plan.finish || 'stop' }] });
-    frames.push({ usage: { prompt_tokens: 1000, completion_tokens: 200, total_tokens: 1200, cost: 0.01 } });
+    frames.push({ usage: plan.usage || { prompt_tokens: 1000, completion_tokens: 200, total_tokens: 1200, cost: 0.01 } });
     const sse = frames.map(f => `data: ${JSON.stringify(f)}\n\n`).join('') + ': keepalive\n\ndata: [DONE]\n\n';
     return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
   }

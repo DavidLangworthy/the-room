@@ -231,22 +231,34 @@ function paintNext() {
   $('next-label').textContent = state.busy ? 'Working…'
     : ch.highlight ? `Next on the common path: ${names[ch.highlight]}. Or choose anything below.`
     : 'What next? Ask a follow-up, reply to one model, or run any step again.';
-  document.querySelectorAll('.reply-b').forEach(b => { b.disabled = state.busy; });
+  document.querySelectorAll('.reply-b, .reply-form .btn-solid').forEach(b => { b.disabled = state.busy; });
 }
 
-function fillSynthPicker() {
-  const sel = $('synth-seat');
+/** Fill a synthesizer picker with the seated models; the remembered pick if seated. */
+function fillPicker(sel, team) {
   sel.textContent = '';
-  for (const id of state.conv.team) {
+  for (const id of team) {
     const o = el('option', null, `by ${E.SEAT[id].short}`);
     o.value = id;
     sel.appendChild(o);
   }
-  sel.value = E.synthesizerFor(state.conv.team, state.synthPick);
+  sel.value = E.synthesizerFor(team, state.synthPick);
+}
+const fillSynthPicker = () => fillPicker($('synth-seat'), state.conv.team);
+/** Directed synthesizes without stopping, so its synthesizer is chosen before it starts. */
+const fillAskPicker = () => {
+  fillPicker($('synth-ask'), state.team);
+  $('synth-ask-wrap').hidden = state.mode !== 'directed';
+};
+function rememberSynth(id) {
+  state.synthPick = id;
+  try { localStorage.setItem(LS_SYNTH, id); } catch (_) {}
 }
 
+/** Any conversation can be kept (D12), even one whose every answer failed or was stopped:
+ *  the question and what happened are still worth a copy. */
 function setKeepable() {
-  const any = !!state.conv && state.conv.steps.some(s => s.turns.some(t => t.ok));
+  const any = !!state.conv && state.conv.steps.some(s => s.turns.length > 0);
   document.querySelectorAll('[data-download],[data-pdf]').forEach(b => { b.disabled = !any || state.busy; });
   $('run-foot').hidden = !any;
 }
@@ -275,7 +287,6 @@ async function doStep(spec) {
   state.busy = true;
   state.controller = new AbortController();
   $('stop').disabled = false;
-  closeReplyForms();
   paintNext(); setKeepable();
   let step;
   try {
@@ -338,7 +349,7 @@ async function start() {
       drawStep(step);
       $('stage-now').textContent = (VERBS[step.kind] || step.name) + '…';
     };
-    outcome = await E.runDirected(state.conv, h, $('synth-seat').value, kind => {
+    outcome = await E.runDirected(state.conv, h, $('synth-ask').value, kind => {
       if (prev) { afterStep(prev); prev = null; }
       if (kind === 'short') {
         notice('<b>Fewer than two models are still answering.</b> There is no room left to ' +
@@ -354,13 +365,13 @@ async function start() {
 }
 
 /* ------------------------------------------------------------- replies ---- */
-function closeReplyForms() { document.querySelectorAll('.reply-form').forEach(f => f.remove()); }
-
+/** Open the reply box for a thread. A draft stays put until it is sent or cancelled:
+ *  other steps, other replies and printing leave it alone. */
 function openReply(seat, rootId) {
-  if (state.busy) return;
-  closeReplyForms();
   const host = turnEls.get(rootId);
   if (!host) return;
+  const open = host.thread.querySelector(':scope > .reply-form');
+  if (open) { open.querySelector('textarea').focus(); return; }
   const f = el('div', 'reply-form');
   const id = 'reply-' + rootId;
   const label = el('label', 'sr-only', `Your reply to ${E.SEAT[seat].short}`);
@@ -377,10 +388,16 @@ function openReply(seat, rootId) {
   f.append(label, ta, row);
   host.thread.appendChild(f);
   ta.focus();
+  send.disabled = state.busy;
   const go = () => {
     const text = ta.value.trim();
     if (!text) { ta.focus(); return; }
-    doStep({ kind: 'reply', seat, parent: rootId, text });
+    if (state.busy) return;
+    // The message moves into the thread; the box comes back only if nothing was sent.
+    f.hidden = true;
+    doStep({ kind: 'reply', seat, parent: rootId, text }).then(step => {
+      if (step) f.remove(); else f.hidden = false;
+    });
   };
   send.addEventListener('click', go);
   cancel.addEventListener('click', () => f.remove());
@@ -462,7 +479,6 @@ function download() {
 /** Save as PDF is the browser's own print dialog; the print stylesheet in v2.css
  *  leaves the conversation and drops every control. No PDF library. */
 function savePdf() {
-  closeReplyForms();
   window.print();
 }
 
@@ -517,6 +533,7 @@ function buildTeam() {
                       : E.SEATS.map(x => x.id).filter(x => x === s.id || state.team.includes(x));
       b.setAttribute('aria-pressed', String(!on));
       try { localStorage.setItem(LS_TEAM, JSON.stringify(state.team)); } catch (_) {}
+      fillAskPicker();
     });
     box.appendChild(b);
   }
@@ -532,6 +549,7 @@ function wireModes() {
       b.setAttribute('aria-checked', String(on));
       b.tabIndex = on ? 0 : -1;          // roving tabindex: one stop for the group
     });
+    fillAskPicker();
   };
   segs.forEach((btn, i) => {
     btn.tabIndex = btn.getAttribute('aria-checked') === 'true' ? 0 : -1;
@@ -560,6 +578,8 @@ function init() {
   loadPrefs();
   buildTeam();
   wireModes();
+  fillAskPicker();
+  $('synth-ask').addEventListener('change', () => rememberSynth($('synth-ask').value));
 
   $('run').addEventListener('click', start);
   $('question').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') start(); });
@@ -569,10 +589,7 @@ function init() {
     doStep({ kind: 'review', instruction: 'exchange', name: 'Closing word', note: reviewNote('exchange') }));
   $('do-revise').addEventListener('click', () => doStep({ kind: 'revise', note: NOTES.revise }));
   $('do-synth').addEventListener('click', () => doStep({ kind: 'synth', seat: $('synth-seat').value }));
-  $('synth-seat').addEventListener('change', () => {
-    state.synthPick = $('synth-seat').value;
-    try { localStorage.setItem(LS_SYNTH, state.synthPick); } catch (_) {}
-  });
+  $('synth-seat').addEventListener('change', () => rememberSynth($('synth-seat').value));
   const sendRoom = () => {
     const text = $('say').value.trim();
     if (!text) { $('say').focus(); return; }
