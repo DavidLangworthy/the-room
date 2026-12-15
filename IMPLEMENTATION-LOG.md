@@ -433,3 +433,24 @@ where a user makes the choice then sees the rest."
   Ask is no longer described by the hidden "connect first" panel; focus moves to Ask when the
   button that opened the dialog disappears; sign-in errors open on the sign-in stage; the panel
   only promises "once on this device" with Stay connected on.
+
+## Money running out (PR #21)
+
+David asked what happens when the credits run out. OpenRouter refuses each request before it
+reaches a model and says why in `error.metadata.limit_source` (openrouter_credits,
+openrouter_key_limit, openrouter_in_flight_budget, or another budget). Its docs disagree on
+whether a key's own limit is a 402 or a 403, so the page reads the reason, not the status; a
+bare 402 counts as no credit. Judgment calls:
+
+- There is no top-up flow to build: OpenRouter documents no way for another site to start a
+  purchase. The notice links to openrouter.ai/settings/credits (credits) or settings/keys
+  (raising a key's limit), and for a key limit offers "Connect again with a higher limit",
+  which opens sign-in with twice the old limit filled in (at least $20).
+- One Try again retries every failed answer in the step together, so topping up and carrying
+  on is one press, not five.
+- "Left on this key" comes from `GET /api/v1/key`, which any key can call (CORS allows it).
+  The account balance needs a management key, so it is not shown. It is asked for at start,
+  after connecting and after every step; if the ask fails nothing is shown, never a guess.
+  Step estimates say when they exceed what is left.
+- A stray "}" left in v2.css by PR #20 silently dropped the first rule after it; removed, and
+  test/css.mjs now checks every stylesheet's braces balance.
