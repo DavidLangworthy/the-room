@@ -462,3 +462,14 @@ bare 402 counts as no credit. Judgment calls:
   panel above the steps says when the key is used up or nearly so, with Raise the limit.
   Round notices put their words first and their actions (Add credits / Raise the limit, Try
   them all again, Copy diagnostics) in one row of buttons.
+- Astra's short review (11 findings, hold) — fixed: retrying the refused answers now clears the
+  kept note and the "left out" mark once a model has the message (a follow-up could otherwise
+  go out twice); only the latest ask for the key's figures paints, a failed or unclear answer
+  shows nothing, and a figure belongs to the key it was asked for (no stale figure after a key
+  change or Disconnect); a 402 without a stated reason is "account credits or this key's
+  limit", not assumed to be credits; a 403 counts only if it says "budget", and a stream's own
+  error code counts; notices count and retry only the answers turned away for money, are
+  worded in the past tense (true when reopened), and lose their buttons once a newer step
+  starts; Raise the limit says sign-in leaves the page, and the sign-in return now reopens the
+  saved conversation (a private one is warned instead); "nothing left" only at zero, small
+  amounts read "less than $0.01"; imported odd shapes cannot throw; long provider text wraps.

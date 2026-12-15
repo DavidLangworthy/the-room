@@ -75,7 +75,7 @@ function roomNumber(step) {
 
 function drawStep(step) {
   // A new step: answers in earlier steps can no longer be tried again.
-  document.querySelectorAll('.retry-b').forEach(b => b.remove());
+  document.querySelectorAll('.retry-b, .notice-acts .btn-quiet').forEach(b => b.remove());
   if (step.kind === 'reply') {
     const host = turnEls.get(step.parent);
     const box = host ? host.thread : $('steps');
@@ -225,12 +225,7 @@ async function retry(step, turn) {
     const h = hooks();
     h.onTurn = () => resetTurn(step, turn);   // only this answer gives way to the new attempt
     await E.retryTurn(state.conv, k, turn.id, h);
-    // The note or message kept for this step has now gone out: it leaves the box, unless
-    // the user has changed it since.
-    if (turn.ok && state.retained && state.retained.step === step.id && $('say').value.trim() === state.retained.text) {
-      $('say').value = '';
-      state.retained = null;
-    }
+    if (turn.ok) clearRetained(step);
   } catch (e) {
     notice(`<b>That answer could not be tried again.</b> ${E.esc(e.message)}`);
   } finally {
@@ -240,12 +235,21 @@ async function retry(step, turn) {
   }
 }
 
-/** Try every failed answer in the latest step again, together. */
+/** The note or message kept for a step has gone out once a model answered it: it leaves
+ *  the box, unless the user has changed it since. */
+function clearRetained(step) {
+  if (answered(step) && state.retained && state.retained.step === step.id && $('say').value.trim() === state.retained.text) {
+    $('say').value = '';
+    state.retained = null;
+  }
+}
+
+/** Try again, together, every answer in the latest step that OpenRouter turned away for money. */
 async function retryAll(step) {
   if (state.busy || !state.conv || !isLatest(step)) return;
   if (!state.key) { openKey('Connect to OpenRouter first, then press Try again.'); return; }
   const k = state.conv.steps.indexOf(step);
-  const failed = step.turns.filter(t => !t.ok && !t.pending);
+  const failed = step.turns.filter(t => !t.ok && !t.pending && E.budgetProblem(t.meta));
   if (!failed.length) return;
   state.busy = true;
   state.controller = new AbortController();
@@ -255,6 +259,7 @@ async function retryAll(step) {
     const h = hooks();
     h.onTurn = (st, t) => resetTurn(st, t);
     await Promise.all(failed.map(t => E.retryTurn(state.conv, k, t.id, h).catch(() => {})));
+    clearRetained(step);
   } finally {
     estimateKey = '';
     afterStep(step);
@@ -291,10 +296,16 @@ function afterStep(step) {
   // A message no model received is marked on the page, as in the download: it is kept to
   // be read, but it is not part of the conversation the models see.
   const host = stepEls.get(step.id);
-  if (host && host.said && !step.turns.some(t => t.pending) && !E.received(step) && !host.said.classList.contains('unreceived')) {
-    host.said.classList.add('unreceived');
-    host.said.firstChild.appendChild(document.createTextNode(step.kind === 'room'
-      ? ' — no model answered; left out of the conversation' : ' — no answer; left out of the conversation'));
+  if (host && host.said && !step.turns.some(t => t.pending)) {
+    const mark = host.said.querySelector('.unreceived-note');
+    if (!E.received(step) && !mark) {
+      host.said.classList.add('unreceived');
+      host.said.firstChild.appendChild(el('span', 'unreceived-note', step.kind === 'room'
+        ? ' — no model answered; left out of the conversation' : ' — no answer; left out of the conversation'));
+    } else if (E.received(step) && mark) {        // tried again, and now a model has it
+      host.said.classList.remove('unreceived');
+      mark.remove();
+    }
   }
   if (step.stopped) return;
   const failed = step.turns.filter(t => !t.ok);
@@ -306,23 +317,28 @@ function afterStep(step) {
   // Money ran out: say which, where to fix it, and offer to try every failed answer again.
   const money = E.stepBudgetProblem(step);
   if (money) {
-    const many = failed.length > 1;
-    const again = isLatest(step) ? `<button class="btn-quiet sm retry-all" type="button" data-step="${E.esc(step.id)}">` +
-      `${many ? 'Try them all again' : 'Try again'}</button>` : '';
-    const link = (href, text) => `<a class="btn-quiet sm" href="${href}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+    const hit = failed.filter(t => E.budgetProblem(t.meta));
+    const many = hit.length > 1;
+    const latest = isLatest(step);
+    const them = many ? 'these requests' : 'this request';
+    const who = hit.map(t => E.esc(E.SEAT[t.seat].short)).join(', ').replace(/, ([^,]*)$/, ' and $1');
+    const turned = `OpenRouter turned away the request${many ? 's' : ''} for ${who} before ${many ? 'they' : 'it'} reached a model.`;
+    const again = latest ? `<button class="btn-quiet sm retry-all" type="button" data-step="${E.esc(step.id)}">` +
+      `${many ? 'Try them again' : 'Try again'}</button>` : '';
+    const link = (href, text) => latest ? `<a class="btn-quiet sm" href="${href}" target="_blank" rel="noopener noreferrer">${text}</a>` : '';
+    const raise = latest ? `<button class="btn-quiet sm budget-reconnect" type="button" data-limit="${money.limit != null ? money.limit : ''}">Raise the limit</button>` : '';
     const used = money.limit != null && money.spent != null ? ` ($${money.spent.toFixed(2)} of $${money.limit.toFixed(2)} used)` : '';
+    const credits = link('https://openrouter.ai/settings/credits', 'Add credits at OpenRouter');
     const say = {
-      credits: [`<b>Your OpenRouter credits have run out.</b> OpenRouter turned ${many ? 'these requests' : 'this request'} ` +
-        `away before ${many ? 'they' : 'it'} reached a model. Add credits there, then try again.`,
-        link('https://openrouter.ai/settings/credits', 'Add credits at OpenRouter')],
-      key: [`<b>This key has reached its spending limit${used}.</b> Raise the limit, then try again.`,
-        `<button class="btn-quiet sm budget-reconnect" type="button" data-limit="${money.limit != null ? money.limit : ''}">Raise the limit</button>`],
-      budget: [`<b>A spending limit on your OpenRouter account stopped this step.</b> OpenRouter said: “${E.esc(money.message)}”`,
+      credits: [`<b>The OpenRouter account ran out of credits.</b> ${turned} Add credits, then try again.`, credits],
+      key: [`<b>The key reached its spending limit${used}.</b> ${turned} Raise the limit, then try again.`, raise],
+      money: [`<b>OpenRouter said there was not enough credit for ${them}.</b> ${turned} Either the account’s ` +
+        `credits or this key’s spending limit ran out: add credits, or raise the limit, then try again.`, credits + raise],
+      budget: [`<b>A spending limit on the OpenRouter account stopped ${them}.</b> OpenRouter said: “${E.esc(money.message)}”`,
         link('https://openrouter.ai/settings/keys', 'Open OpenRouter')],
-      busy: [`<b>OpenRouter is still busy with your other requests.</b> Wait a few seconds, then try again.`, ''],
+      busy: [`<b>OpenRouter was still busy with other requests.</b> Wait a few seconds, then try again.`, ''],
     }[money.kind];
     notice(`<p>${say[0]}</p><div class="notice-acts">${say[1]}${again}${diag}</div>`, where);
-    refreshKeyInfo();
     return;
   }
   if ((step.kind === 'reply' || step.kind === 'room') && !E.received(step)) {
@@ -348,7 +364,7 @@ function paintLedger() {
     `<span><b>${tot.cites}</b> sources</span><span><b>$${tot.cost.toFixed(2)}</b> billed by OpenRouter</span>` +
     E.SEATS.filter(s => per[s.id]).map(s =>
       `<span>${E.esc(s.short)} <b>$${per[s.id].cost.toFixed(2)}</b></span>`).join('') +
-    (keyLeft() != null ? `<span><b>$${keyLeft().toFixed(2)}</b> left on this key</span>` : '');
+    (keyLeft() != null ? `<span><b>${dollars(keyLeft())}</b> left on this key</span>` : '');
 }
 
 /** Draw a whole conversation from its record. Used for a fresh run as it happens and,
@@ -1005,8 +1021,10 @@ async function connectOpenRouter() {
   try {
     // The verifier waits in this tab until the user comes back, never in the address; the
     // question being written waits with it, so it is there on return.
+    // So is the conversation open now, if it is saved here, to reopen on the way back.
+    const back = c && !c.private && !c.unsaved && state.historyOk && !$('run-view').hidden ? c.id : null;
     sessionStorage.setItem(PKCE, JSON.stringify({ verifier, state: check, remember: $('remember').checked,
-      at: Date.now(), draft: $('question').value }));
+      at: Date.now(), draft: $('question').value, conv: back }));
   } catch (_) {
     $('key-state').textContent = 'This browser is blocking the storage sign-in needs for this tab. Paste a key instead.';
     return;
@@ -1056,7 +1074,10 @@ async function finishConnect() {
       if (state.remembered) localStorage.setItem(LS_KEY, state.key); else localStorage.removeItem(LS_KEY);
     } catch (_) { kept = false; state.remembered = false; }
     paintKey();
-    state.keyInfo = null;
+    if (typeof saved.conv === 'string' && saved.conv) {
+      await state.historyReady;
+      await openConversation(saved.conv);
+    }
     await refreshKeyInfo();
     openKey(!kept ? 'Connected, for this tab only: this browser would not keep the key.'
       : state.remembered ? 'Connected. The key is kept in this browser.' : 'Connected, for this tab only.');
@@ -1501,54 +1522,77 @@ function savePdf() {
  * Any key can ask OpenRouter for its own limit and spending (GET /api/v1/key). The account's
  * balance needs a management key, so it is not shown. Asked for when the page opens, after
  * connecting, and after every step; a failure to ask shows nothing rather than a guess. */
+let keyInfoAsk = 0;
 async function refreshKeyInfo() {
   const key = state.key;
-  if (!key) { state.keyInfo = null; paintKeyInfo(); return; }
-  try {
-    const res = await fetch('https://openrouter.ai/api/v1/key', { headers: { Authorization: `Bearer ${key}` } });
-    if (!res.ok) return;
-    const d = ((await res.json()) || {}).data || {};
-    if (state.key !== key) return;            // the key changed while asking
-    const n = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-    state.keyInfo = { limit: n(d.limit), remaining: n(d.limit_remaining), usage: n(d.usage),
-      reset: ['daily', 'weekly', 'monthly'].includes(d.limit_reset) ? d.limit_reset : null };
-    paintKeyInfo();
-  } catch (_) { /* nothing shown is better than a wrong figure */ }
+  const ask = ++keyInfoAsk;                   // only the latest ask may paint
+  let info = null;
+  if (key) {
+    try {
+      const res = await fetch('https://openrouter.ai/api/v1/key', { headers: { Authorization: `Bearer ${key}` } });
+      const body = res.ok ? await res.json() : null;
+      info = readKeyInfo(body, key);
+    } catch (_) { /* nothing shown is better than a wrong figure */ }
+  }
+  if (ask !== keyInfoAsk) return;
+  state.keyInfo = info;
+  paintKeyInfo();
 }
+/** What OpenRouter said about a key, or null unless it said it plainly: a limit of null means
+ *  no limit; a number needs what is left (or, for a limit that never resets, what was used). */
+function readKeyInfo(body, key) {
+  const d = body && typeof body === 'object' && body.data && typeof body.data === 'object' ? body.data : null;
+  if (!d || !('limit' in d)) return null;
+  const n = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const reset = ['daily', 'weekly', 'monthly'].includes(d.limit_reset) ? d.limit_reset : null;
+  if (d.limit === null) return { key, limit: null };
+  const limit = n(d.limit), remaining = n(d.limit_remaining), usage = n(d.usage);
+  if (limit == null) return null;
+  const left = remaining != null ? remaining : !reset && usage != null ? limit - usage : null;
+  return left == null ? null : { key, limit, left: Math.max(0, left), reset };
+}
+/** The figures, only for the key in use now. */
+const keyInfo = () => (state.keyInfo && state.key && state.keyInfo.key === state.key ? state.keyInfo : null);
 /** Dollars left on the key, or null when it has no limit or nothing is known. */
 function keyLeft() {
-  const i = state.keyInfo;
-  if (!i || i.limit == null) return null;
-  return Math.max(0, i.remaining != null ? i.remaining : i.limit - (i.usage || 0));
+  const i = keyInfo();
+  return i && i.limit != null ? i.left : null;
 }
+const dollars = v => (v > 0 && v < 0.01 ? 'less than $0.01' : `$${v.toFixed(2)}`);
 function keyLeftText() {
-  const i = state.keyInfo;
+  const i = keyInfo();
   if (!i) return '';
   if (i.limit == null) return 'This key has no spending limit.';
-  return `$${keyLeft().toFixed(2)} of $${i.limit.toFixed(2)} left on this key${i.reset ? ` (the limit resets ${i.reset})` : ''}.`;
+  return `${dollars(i.left)} of $${i.limit.toFixed(2)} left on this key${i.reset ? ` (the limit resets ${i.reset})` : ''}.`;
 }
 function paintKeyInfo() {
   estimateKey = '';
-  if (state.conv && !$('run-view').hidden) { paintNext(); if (state.conv.steps.length) paintLedger(); }
+  if (state.conv) {
+    if (state.conv.steps.length) paintLedger();
+    if (!$('run-view').hidden) paintNext();
+  }
   paintKeyLeftLine();
   $('open-key').title = keyLeftText();
+  $('key-left-note').textContent = keyLeftText();
+  $('key-left-note').hidden = !keyLeftText();
 }
 /** Above the next steps, only when it matters: the key is used up, or a step there may
  *  cost more than is left. Otherwise what is left shows quietly in the cost line. */
 function paintKeyLeftLine() {
   const box = $('key-left');
   const left = keyLeft();
-  const empty = left != null && left < 0.005;
+  const empty = left === 0;
   const over = left != null && Object.values(estimateCache).some(e => e && e.priced && e.usd > left);
   box.hidden = !(empty || over);
   if (box.hidden) return;
   const p = el('p');
-  p.append(el('b', null, empty ? 'Nothing is left on this key.' : `$${left.toFixed(2)} left on this key.`),
-    empty ? ` Its $${state.keyInfo.limit.toFixed(2)} limit is used up, so OpenRouter will turn steps away.`
+  const amount = dollars(left);
+  p.append(el('b', null, empty ? 'Nothing is left on this key.' : `${amount[0].toUpperCase() + amount.slice(1)} left on this key.`),
+    empty ? ` Its $${keyInfo().limit.toFixed(2)} limit is used up, so OpenRouter will turn steps away.`
       : ' Some of these steps may cost more than that.');
   const b = el('button', 'btn-quiet sm budget-reconnect', 'Raise the limit');
   b.type = 'button';
-  b.dataset.limit = String(state.keyInfo.limit);
+  b.dataset.limit = String(keyInfo().limit);
   box.replaceChildren(p, b);
 }
 
@@ -1564,8 +1608,7 @@ function paintKey() {
 }
 function keyState() {
   $('key-state').textContent = state.key
-    ? (state.remembered ? 'Connected. The key is kept in this browser.' : 'Connected, for this tab only.') +
-      (keyLeftText() ? ' ' + keyLeftText() : '')
+    ? (state.remembered ? 'Connected. The key is kept in this browser.' : 'Connected, for this tab only.')
     : state.badStoredKey ? 'The key saved in this browser has a character a key cannot contain, ' +
       'so it is not used. Connect again, or paste the whole key.' : 'Not connected yet.';
 }
@@ -1793,10 +1836,16 @@ function init() {
     }
     const again = e.target.closest('.budget-reconnect');
     if (again) {
-      // Suggest twice the old limit, and at least the usual $20.
-      const old = Number(again.dataset.limit);
-      openKey('Sign in again to make a new key with a higher limit. Then press Try again.', 'signin');
-      $('connect-limit').value = String(Math.max(20, Number.isFinite(old) && old > 0 ? Math.ceil(old * 2) : 20));
+      // Suggest twice the limit (the key's now, or the one that was reached), at least $20.
+      const old = Math.max(Number(again.dataset.limit) || 0, (keyInfo() && keyInfo().limit) || 0);
+      const c = state.conv;
+      const back = c && !c.private && !c.unsaved && state.historyOk;
+      const retry = !!again.closest('.notice');
+      openKey('Sign in to OpenRouter again to make a new key with a higher limit. ' + (back
+        ? `Signing in leaves this page; you come back to this conversation${retry ? ', then press Try again' : ''}.`
+        : 'Signing in leaves this page, and this conversation is not saved in this browser, so it will not be ' +
+          'here when you come back. To keep it, raise this key’s limit at openrouter.ai instead.'), 'signin');
+      $('connect-limit').value = String(Math.max(20, old > 0 ? Math.ceil(old * 2) : 20));
     }
   });
   $('stop').addEventListener('click', () => {

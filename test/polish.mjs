@@ -135,7 +135,17 @@ await test('Money running out is recognised from OpenRouter\'s stated reason, wh
   const k = E.budgetProblem(meta(403, keyLimit));
   check(k.limit === 20 && k.spent === 20, 'the limit and spending were not read');
   check(kind(meta(402, { code: 402, message: 'Insufficient credits', metadata: { limit_source: 'openrouter_credits' } })) === 'credits', 'credits');
-  check(kind(meta(402, { code: 402, message: 'Your account or API key has insufficient credits.' })) === 'credits', 'a bare 402');
+  // A bare 402 does not say whose money ran out: the account's or the key's.
+  check(kind(meta(402, { code: 402, message: 'Your account or API key has insufficient credits.' })) === 'money', 'a bare 402');
+  check(kind(meta(402, { code: 402, message: 'Budget limit exceeded (key). $20.00 of $20.00 used.' })) === 'key', 'a key limit without its reason');
+  // A rate limit is not a budget; a stream's own error code counts even inside a 200.
+  check(kind(meta(403, { code: 403, message: 'Rate limit exceeded' })) === null, 'a 403 rate limit');
+  check(kind(meta(429, { code: 429, message: 'Token limit exceeded' })) === null, 'a token limit');
+  check(kind(meta(200, { code: 402, message: 'Insufficient credits' })) === 'money', 'a 402 inside a stream');
+  // Odd shapes from an imported file never throw.
+  let threw = false;
+  try { E.budgetProblem({ ok: false, http: 402, errorDetail: { message: { toString: null }, metadata: { limit_source: 7 } } }); } catch (_) { threw = true; }
+  check(!threw, 'an object message threw');
   check(kind(meta(402, { code: 402, message: 'In-flight budget exhausted', metadata: { limit_source: 'openrouter_in_flight_budget' } })) === 'busy', 'in flight');
   check(kind(meta(403, { code: 403, message: 'Budget limit exceeded (workspace).', metadata: { limit_source: 'workspace_budget' } })) === 'budget', 'another budget');
   check(kind(meta(503, { code: 503, message: 'Provider overloaded' })) === null, 'an outage is not a money problem');

@@ -694,7 +694,9 @@ function budgetProblem(meta) {
   const d = meta.errorDetail && typeof meta.errorDetail === 'object' ? meta.errorDetail : {};
   const md = d.metadata && typeof d.metadata === 'object' ? d.metadata : {};
   const src = typeof md.limit_source === 'string' ? md.limit_source : '';
-  const message = String(meta.error || d.message || '');
+  const message = typeof meta.error === 'string' && meta.error ? meta.error : typeof d.message === 'string' ? d.message : '';
+  // A stream can carry its error inside a 200 response, so the error's own code counts first.
+  const code = typeof d.code === 'number' ? d.code : meta.http;
   const money = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const facts = {
     limit: money(md.limit_usd), spent: money(md.spend_usd),
@@ -705,15 +707,17 @@ function budgetProblem(meta) {
   if (src === 'openrouter_credits') return as('credits');
   if (src === 'openrouter_in_flight_budget') return as('busy');
   if (src) return as('budget');
-  // No stated reason: a 402 is a lack of money (the docs' own wording), the key's or the account's.
-  if (meta.http === 402) return as(/\bkey\b/i.test(message) && /limit/i.test(message) ? 'key' : 'credits');
-  if (meta.http === 403 && /budget|limit exceeded/i.test(message)) return as('budget');
+  // No stated reason. A 402 is a lack of money, but OpenRouter's own wording ("Your account or
+  // API key has insufficient credits") does not say whose: 'money' leaves that open.
+  if (code === 402) return as(/budget limit exceeded \(key\)/i.test(message) ? 'key' : 'money');
+  // A 403 is a budget only when it says so: "Rate limit exceeded" is not one.
+  if (code === 403 && /\bbudget\b/i.test(message)) return as('budget');
   return null;
 }
 
 /** The most pressing money problem among a step's failed answers, or null. */
 function stepBudgetProblem(step) {
-  const order = ['credits', 'key', 'budget', 'busy'];
+  const order = ['credits', 'key', 'money', 'budget', 'busy'];
   const found = step.turns.map(t => (t.ok ? null : budgetProblem(t.meta))).filter(Boolean);
   found.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
   return found[0] || null;
