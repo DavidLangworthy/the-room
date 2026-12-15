@@ -217,3 +217,29 @@ body.history-open .hist-scrim{display:block;position:fixed;inset:0;z-index:19;
   text-underline-offset:3px;margin-top:8px}
 .retry-b:disabled{opacity:.4;cursor:default}
 .said.unreceived{opacity:.7;border-style:dashed}
+
+/* ------------------------------------------------------ connect to OpenRouter ----
+   Two ways to connect, side by side in weight: sign in (easiest), or paste a key. */
+.key-state{margin:0 0 14px;font-size:13px;color:var(--ink);font-weight:550}
+.key-state:empty{display:none}
+.way{border:1px solid var(--rule);border-radius:12px;padding:14px 16px 16px;background:var(--paper)}
+.way h4{margin:0 0 6px;font-size:14.5px;font-weight:620;letter-spacing:-.01em;display:flex;
+  align-items:center;gap:9px;flex-wrap:wrap}
+.way-n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;flex:none;
+  background:var(--ink);color:var(--paper);font-size:12px;font-weight:600}
+.way-tag{font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;
+  color:var(--sol);border:1px solid color-mix(in srgb,var(--sol) 45%,var(--rule));border-radius:999px;padding:1px 8px}
+.way .dlg-note{margin-bottom:12px}
+.way .connect{margin:0;justify-content:space-between}
+.way-or{display:flex;align-items:center;gap:12px;margin:12px 0;font-size:12px;color:var(--ink-3);
+  text-transform:uppercase;letter-spacing:.1em}
+.way-or::before,.way-or::after{content:"";flex:1;height:1px;background:var(--rule)}
+.key-row{display:flex;gap:8px;align-items:stretch}
+.key-row input[type="password"]{flex:1;min-width:0;width:auto}
+.key-row .btn-quiet{white-space:nowrap;justify-content:center}
+#key-dialog .check{margin-top:16px}
+@media(max-width:640px){
+  .way .connect{flex-direction:column;align-items:stretch}
+  .way .connect .btn-solid{width:100%}
+  .key-row{flex-direction:column}
+}

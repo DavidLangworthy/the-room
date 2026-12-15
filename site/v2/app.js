@@ -214,7 +214,7 @@ function retryButton(step, turn) {
 
 async function retry(step, turn) {
   if (state.busy || !state.conv) return;
-  if (!state.key) { openKey('Add your key, then press Try again.'); return; }
+  if (!state.key) { openKey('Connect to OpenRouter first, then press Try again.'); return; }
   const k = state.conv.steps.indexOf(step);
   state.busy = true;
   state.controller = new AbortController();
@@ -464,7 +464,7 @@ function hooks(conv = state.conv) {
 /** Run one step: the only way anything is sent. One step at a time. */
 async function doStep(spec) {
   if (state.busy || !state.conv) return;
-  if (!state.key) { openKey('Add your key, then choose the step again.'); return; }
+  if (!state.key) { openKey('Connect to OpenRouter first, then choose the step again.'); return; }
   state.busy = true;
   state.controller = new AbortController();
   $('stop').disabled = false;
@@ -542,7 +542,7 @@ function reviewNote(instruction) {
 async function start() {
   const question = $('question').value.trim();
   if (!question) { $('question').focus(); return; }
-  if (!state.key) { openKey('Add your key, then press Ask the room again.'); return; }
+  if (!state.key) { openKey('Connect to OpenRouter first, then press Ask the room again.'); return; }
   if (!state.team.length || state.busy) return;
   // The saved settings, Private above all, decide how this conversation is kept: wait for them.
   await state.historyReady;
@@ -989,7 +989,7 @@ async function finishConnect() {
   if (saved && typeof saved.draft === 'string' && saved.draft && !$('question').value) $('question').value = saved.draft;
   if (!saved || q.get('state') !== saved.state || Date.now() - saved.at > 10 * 60 * 1000) {
     openKey('That sign-in could not be finished here (it was started in another tab, or took longer ' +
-      'than ten minutes). Press Connect with OpenRouter again.');
+      'than ten minutes). Press Connect to OpenRouter again.');
     return;
   }
   try {
@@ -1010,7 +1010,7 @@ async function finishConnect() {
     openKey(!kept ? 'Connected, for this tab only: this browser would not keep the key.'
       : state.remembered ? 'Connected. The key is kept in this browser.' : 'Connected, for this tab only.');
   } catch (e) {
-    openKey(`OpenRouter did not hand over a key (${e.message}). Press Connect with OpenRouter to try again.`);
+    openKey(`OpenRouter did not hand over a key (${e.message}). Press Connect to OpenRouter to try again.`);
   }
 }
 
@@ -1449,14 +1449,14 @@ function savePdf() {
 /* ----------------------------------------------------------------- key ---- */
 function paintKey() {
   $('key-dot').classList.toggle('set', !!state.key);
-  $('key-btn-label').textContent = state.key ? 'Key set' : 'Add key';
-  $('tagline').textContent = state.key ? '' : ' — bring your own OpenRouter key';
+  $('key-btn-label').textContent = state.key ? 'Connected' : 'Connect';
+  $('tagline').textContent = state.key ? '' : ' — connect your OpenRouter account';
 }
 function keyState() {
   $('key-state').textContent = state.key
-    ? (state.remembered ? 'A key is saved in this browser.' : 'A key is set for this tab only.')
+    ? (state.remembered ? 'Connected. The key is kept in this browser.' : 'Connected, for this tab only.')
     : state.badStoredKey ? 'The key saved in this browser has a character a key cannot contain, ' +
-      'so it is not used. Paste the whole key again.' : 'No key set.';
+      'so it is not used. Connect again, or paste the whole key.' : 'Not connected yet.';
 }
 /** A key goes in a request header, which takes plain printable characters only. */
 const keyOk = k => /^[\x21-\x7e]+$/.test(k);
@@ -1471,7 +1471,11 @@ function openKey(msg) {
   $('remember').checked = state.key ? state.remembered : true;
   keyState();
   if (msg) $('key-state').textContent = msg;
+  // Disconnect whenever there is something to forget, a stored key that cannot be used included.
+  $('clear-key').hidden = !state.key && !state.badStoredKey;
   $('key-dialog').showModal();
+  // Once connected, the next thing to do is close; until then, it is to connect.
+  if (state.key) $('key-close').focus();
 }
 function loadPrefs() {
   try {
@@ -1607,6 +1611,10 @@ function init() {
     if (state.busy || savesPending > 0) { e.preventDefault(); e.returnValue = ''; }
   });
   $('connect-or').addEventListener('click', connectOpenRouter);
+  // Enter in the spending limit means "connect", never the paste option below it.
+  $('connect-limit').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); connectOpenRouter(); }
+  });
   finishConnect();
   // An installed app keeps its storage longer, so suggest it when the page runs in a tab.
   if (!matchMedia('(display-mode: standalone)').matches && !navigator.standalone) $('hist-install').hidden = false;
@@ -1679,7 +1687,11 @@ function init() {
   // pasted with a "…" or a space would fail every request inside this page, so say so now.
   $('save-key').addEventListener('click', e => {
     const k = $('key').value.trim();
-    if (k && !keyOk(k)) {
+    if (!k) {
+      e.preventDefault();
+      $('key-state').textContent = 'Paste a key first, or use Connect to OpenRouter above.';
+      $('key').focus();
+    } else if (!keyOk(k)) {
       e.preventDefault();
       $('key-state').textContent = KEY_BAD;
     }
