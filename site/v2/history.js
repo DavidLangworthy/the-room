@@ -226,7 +226,9 @@ function sanitizeConversation(raw, E, info = {}) {
   if (!team.length || typeof raw.question !== 'string' || !raw.question.trim() || tooLong(raw.question)) return null;
   const conv = {
     format: E.FORMAT, id: raw.id, created: isoOk(raw.created), question: raw.question,
-    date: str(raw.date, 200), mode: raw.mode === 'directed' ? 'directed' : 'converse', team,
+    // The date the models are told is worked out from the checked creation time, never taken
+    // as text from the file: it goes into every system prompt.
+    date: dateLine(isoOk(raw.created)), mode: raw.mode === 'directed' ? 'directed' : 'converse', team,
     models: {}, steps: [], seq: 0, title: str(raw.title, 400) || titleFor(raw.question),
     rev: Number.isInteger(raw.rev) && raw.rev > 0 && raw.rev < 1e9 ? raw.rev : 0, updated: isoOk(raw.updated),
   };
@@ -248,7 +250,8 @@ function sanitizeConversation(raw, E, info = {}) {
       text: str(s.text), seat: seatOk(s.seat) ? s.seat : null,
       parent: idOk(s.parent, 't') ? s.parent : null,
       instruction: ['critique', 'reconsider', 'exchange'].includes(s.instruction) ? s.instruction : null,
-      userNote: str(s.userNote), started: isoOk(s.started), turns: [],
+      // Only steps that send an instruction carry a note, as on the live page.
+      userNote: ['review', 'revise', 'synth'].includes(s.kind) ? str(s.userNote) : '', started: isoOk(s.started), turns: [],
       done: true,
     };
     if ((s.kind === 'reply' || s.kind === 'synth') && !step.seat) return null;
@@ -268,6 +271,10 @@ function sanitizeConversation(raw, E, info = {}) {
     const seatsHere = new Set();
     for (const t of Array.isArray(s.turns) ? s.turns : []) {
       if (!t || !idOk(t.id, 't') || ids.has(t.id) || !seatOk(t.seat) || seatsHere.has(t.seat)) return null;
+      // A turn's model must come from its seat's company: a file that moves answers between
+      // seats does not describe a conversation this page could have had.
+      const vendorOf = m => String(m || '').split('/')[0];
+      if (t.model && vendorOf(t.model) !== vendorOf(E.SEAT[t.seat].model)) return null;
       if (tooLong(t.text)) return null;
       ids.add(t.id); bump(t.id); seatsHere.add(t.seat);
       const f = t.frame || {};
@@ -291,7 +298,8 @@ function sanitizeConversation(raw, E, info = {}) {
         // A turn counts as answered only with the same evidence the live page requires: text,
         // a finish reason that is not a failure, no error, and not stopped.
         ok: t.ok === true && !!meta && meta.ok === true && !!text.trim() && !meta.error && !meta.aborted &&
-            typeof meta.finish === 'string' && !FAILED_FINISHES.includes(meta.finish),
+            typeof meta.finish === 'string' && !!meta.finish.trim() && !FAILED_FINISHES.includes(meta.finish) &&
+            meta.errorAfterChars == null && !meta.errorDetail,
         meta,
       };
       // A turn still in flight when the tab closed never finished: it is a failure (A7).
@@ -324,6 +332,11 @@ function sanitizeConversation(raw, E, info = {}) {
   // corrected; one whose turns could not have happened is refused. So a reopened or imported
   // conversation keeps blindness (A6) and failure exclusion (A7) whatever the file says.
   return recheckFrames(conv, E);
+}
+
+function dateLine(iso) {
+  const d = iso ? new Date(iso) : new Date();
+  return d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 }
 
 function placeholderRepeats(tpl) {

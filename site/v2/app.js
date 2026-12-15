@@ -1056,7 +1056,8 @@ async function initHistory() {
     state.private = true;          // if the switch cannot be read, assume it was on
   }
   fillAskPicker();
-  $('private').checked = state.private;
+  $('private').indeterminate = false;
+  $('private').checked = state.private || !state.historyOk;   // a browser that keeps nothing is private
   $('private').disabled = !state.historyOk;      // enabled only now that the setting is known
   $('hist-where').textContent = state.historyOk
     ? 'Saved in this browser only; nothing goes to Tandem Works. Continuing one sends it to OpenRouter, like ' +
@@ -1505,6 +1506,7 @@ function showView(name) {
 /* -------------------------------------------------------------- wiring ---- */
 function wireHistory() {
   $('private').disabled = true;                   // until initHistory has read the saved setting
+  $('private').indeterminate = true;              // shown as unknown, not as off, meanwhile
   $('open-history').addEventListener('click', () =>
     (document.body.classList.contains('history-open') ? closeHistory() : openHistory()));
   $('hist-close').addEventListener('click', closeHistory);

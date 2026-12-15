@@ -328,6 +328,21 @@ or refused if a turn could not have happened (a reply answered by two models). A
 Accepted, recorded: restoring a deleted conversation from an older backup gives it a revision
 above the deletion, so a later edit made elsewhere at a lower revision is not preferred over it
 (F7 edge); Export all has no cap below Import's 20,000 conversations (F16 edge).
+
+### Focused check of release 3: where the guarantees end for an imported file
+Astra's focused check confirmed the start-up privacy fix (no private conversation written) and
+reproduced three ways a hand-made file could still break A6/A7. Closed: a turn's model must come
+from its seat's company, so answers cannot be moved between seats; the date the models are told is
+worked out from the checked creation time, never read as text from the file; Ask steps carry no
+note; an empty finish reason, or leftover error details, means the answer failed. The Private
+switch shows "unknown" while loading and "on" where the browser keeps nothing.
+
+**The boundary, stated once:** an imported file is taken as the record of the conversation, and
+its author controls every word in it, the question included. The page guarantees that it applies
+the same rules to that record as to a live one — it re-plans what every model was shown, never
+adds a model's words or name the record does not attribute to it, and never treats a turn as an
+answer without the live page's evidence. It cannot verify who really wrote a passage in a file
+someone made by hand. Import is for moving your own history between your own browsers (D7).
 ## Release 4: install and polish
 
 - **Installable.** `site/v2/manifest.webmanifest` with icons rendered from the Tandem Works mark
