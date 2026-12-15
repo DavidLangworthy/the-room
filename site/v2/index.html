@@ -56,8 +56,11 @@
       </div>
       <label class="synth-ask" id="synth-ask-wrap" hidden>Synthesis
         <select id="synth-ask" aria-label="Model that writes the synthesis"></select></label>
+      <button class="linkish instr-link" id="open-instr-ask" type="button">Instructions</button>
       <button class="ask" id="run" type="button">Ask the room</button>
     </div>
+    <p class="pending" id="pending-ask" hidden>Your edited instructions go with your question.
+      <button class="linkish" id="discard-pending-ask" type="button">Discard them</button></p>
 
     <p class="privacy-line">
       Everything happens in this tab. Your key, your question and every answer go straight from
@@ -86,7 +89,12 @@
     <div id="steps"></div>
 
     <div class="next" id="next" hidden>
-      <p class="next-label" id="next-label">What next?</p>
+      <div class="next-top">
+        <p class="next-label" id="next-label">What next?</p>
+        <button class="linkish instr-link" id="open-instr" type="button">Instructions</button>
+      </div>
+      <p class="pending" id="pending" hidden>Your edited instructions go with the next step you take.
+        <button class="linkish" id="discard-pending" type="button">Discard them</button></p>
       <div class="next-row">
         <button class="step-b" id="do-review" type="button">Cross review
           <span class="step-hint">each reads the others and responds</span></button>
@@ -104,6 +112,8 @@
         <textarea id="say" rows="2" placeholder="A follow-up question or comment for every model…" autocomplete="off"></textarea>
         <button class="btn-solid" id="do-room" type="button">Send to the room</button>
       </div>
+      <p class="say-hint" id="say-hint" hidden>Send to the room asks every model this. Or press
+        Cross review, Revise, Synthesize or the closing word to send it with that step, as a note.</p>
       <p class="next-more"><button class="linkish" id="do-exchange" type="button">Or a closing word: each answers what was put to it by name, and says the one thing to keep</button></p>
     </div>
 
@@ -242,6 +252,10 @@
       <button value="save" class="btn-solid" id="save-key" type="submit">Save</button>
     </menu>
   </form>
+</dialog>
+
+<dialog id="instr-dialog" class="instr-dialog" aria-labelledby="instr-title">
+  <div class="dlg" id="instr-body"></div>
 </dialog>
 
 <dialog id="privacy-dialog">

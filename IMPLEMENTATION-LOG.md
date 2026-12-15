@@ -107,7 +107,129 @@ Astra re-checked every fix: 14 of 15 FIXED, F12 PARTLY FIXED, and three regressi
   `conv.defaults`) would replay with the built-in wording. Not fixed: that engine was never
   deployed, so no such record exists; the format number stays 1.
 
-### Open decisions built to the doc's recommendation
+### Open decisions built to the doc's recommendation (release 1)
 - Other models read a reply thread at the next cross review or revise (B4).
 - One instruction per step, the same for every model.
 - A follow-up to the room is answered by each model alone (A4).
+
+## Release 2: instructions (requirements C1–C9)
+
+- **Where it lives.** An "Instructions" link on the ask page and on the next step bar opens a
+  panel to edit the wording before a step (C4, C5). Every finished step has its own link, and
+  every reply its "What it was sent", which open the same panel read-only (C2, C3).
+- **Three levels, in order:** an edit for the next step, then the user's saved default, then the
+  built-in text. "Use for the next step" applies once and is cleared when that step is sent;
+  "Save as my default" keeps it in this browser (`clock.instructions`; release 3 moves it into
+  history's settings). "Reset to original" is per wording and takes effect at once (C6); "Reset
+  all to original" clears every edit and default.
+- **What is editable.** The step instructions, the standing instructions (blind and room), the
+  note's introduction, and the small print (restatements, the after-reveal labels). The
+  question and the user's messages are not instructions and are always sent as typed.
+- **Placeholders** show as `{other answers}` etc. Removing one gives a warning under the box,
+  not a block (C4). A placeholder is filled only with what that step may show, so a blind
+  wording that asks for `{other answers}` gets the braces back as typed (C8).
+- **Notes (C9).** Text in the box sent with Cross review, Revise, Closing word or Synthesize is
+  added after that step's instruction as "A note from the person who asked the question, for
+  this step only: ...". Sent with "Send to the room" it is the follow-up itself. A hint under
+  the box says so whenever it has text.
+- **Edited mark (C7).** A step whose recorded wording differs from the built-in text carries an
+  "edited instructions" mark on the page and in the download; a saved default counts as edited,
+  because the built-in text is what the page promises by default.
+- **Directed** uses saved defaults and any edit made for the next step, on every round.
+
+### Cross-vendor review of release 2 (GPT-6.3 Astra, read-only)
+22 findings: 1 blocker, 12 major, 9 minor. All four suites passed despite them. Two rules
+came out of the review and now govern every wording the user can change:
+- **The other answers go only where `{other answers}` is.** A cross review or revise whose
+  wording drops it shows a model nothing, so it reveals nothing (blind system prompt, no
+  `{who else was}`), and nothing in it counts as read (F1, F14 — the blocker).
+- **The user's own words are always sent.** A wording that drops `{question}`, `{message}`
+  or `{note}` gets the user's words added after it, so nothing typed is lost and the seen
+  rule stays true (F7, F8, F20).
+- **An edit for the next step is used by the first step that sends that wording**, and only
+  if the step's requests actually left the page. So in Directed it goes to one round, not all
+  (F4); Closing word cannot use up its edit by running as a first cross review, and is
+  offered only once a model has seen the room (F11); a step that failed inside the page keeps
+  the edit and the note (F21). The panel's copy says "used once, by the next step that needs it".
+- **A user writing another model's name into a blind wording** is the user telling it; the
+  page cannot unsay the user's words. It now warns, under the field, before anything is sent
+  (F6). C8 holds for everything the page itself inserts.
+- Also: Ask, and follow-ups and replies before the reveal, have editors (F9); an edit for the
+  next step does not follow into a new conversation (F10), and shows on the ask page; edited
+  replies and failed syntheses are marked in the download (F2, F3); a refused save says so
+  (F12); the per-model view includes answers still arriving (F13); keys with characters a
+  header cannot carry are refused at entry (F21); the dialog is named, warnings are tied to
+  their fields and announced, long blocks are keyboard-scrollable (F17, F18); step headers
+  wrap on a phone (F19); the hint names Closing word (F22); and the tests that missed these
+  now cover them (F14–F16).
+
+### Verifying the release 2 repair: Astra said hold — and three rules replaced the patches
+Astra's verification found 15 of 22 fixed, 7 partly, 7 regressions (one an A6 blocker:
+a cross review with no answers kept "Something you were not told ... other models" while the
+system prompt stayed blind) and 5 defects missed before. Most came from bookkeeping I had added
+to keep edge cases apart — a branch that showed nothing, and guessing whether a request "went
+out". Rather than patch each, that bookkeeping is gone and three rules replace it:
+1. **What a step exists to carry is always sent**: the user's own words, the other answers in a
+   cross review or revise, the question and the conversation in a synthesis. A wording that
+   drops the placeholder gets the material added after it. A cross review therefore always
+   shows what it reveals, so the room is never half-revealed (R1, R2, F1, N1, F14).
+2. **One action, one use.** An edit for the next step goes with the next thing the user starts
+   (a step, or a whole Directed run) and is cleared as it starts. If no model answers, the note
+   and the edits are given back. A one-off edit belongs to the conversation it was made in and
+   is dropped on leaving it by any route; edits made on the ask page go with the next question
+   (R3–R5, R7, F4, F10, F21). Changed from the round-1 repair, which tried to hold an edit until
+   the step that "used" it.
+3. **A message no model received is not part of the conversation.** A follow-up or reply that
+   every recipient failed is not shown to anyone later and not given to the synthesizer; the
+   page keeps its text to resend (R6, N2).
+Also: Closing word goes only to models that have seen the room, and is offered only when one
+has something to read (F11); a note is always its own paragraph (N5); a data event that is not
+JSON fails the answer instead of being skipped (N3, v2 only); a key with characters a header
+cannot carry is refused at entry, at dialog close, and when found in storage (N4, F21); a panel
+group holding any non-built-in wording opens and shows a count, so "Save as my default" never
+saves something hidden (R5). F6 stands as decided: the page never inserts another model's name
+or words before the reveal; text the user writes is theirs, and the panel says so and warns on
+the obvious cases. The warning is a courtesy, not a guarantee.
+
+### Third pass on release 2: rule 1 confirmed; rules 2 and 3 narrowed
+Astra judged rule 1 sound and found rules 2 and 3 too broad in places (14 open: 8 major, 6
+minor, three of them test gaps). Changes:
+- **Rule 2, narrowed to C4's words, "that step alone".** An edit for the next step is used by
+  the step it went with, whatever happens; it is not given back after a failure (that let it
+  land on a different step, or follow into another conversation). The note is the user's own
+  text and stays in the box after a step nobody answered, where they can see it, resend it or
+  delete it. In Directed an edit goes to the first round that sends that wording; the rounds
+  after it use the saved defaults.
+- **Rule 3, narrowed to evidence.** A message was received if a model answered it or began to
+  (some of its answer came back). A correction a model started to answer before being cut off
+  is part of the thread the others and the synthesizer read. A message no model received is
+  marked "not received" on the page and in the download, and does not move the highlight.
+- **Closing word**'s filter (only models that have seen the room) applies to the Closing word
+  button only; Directed's Exchange round includes a model catching up, as v1 does.
+- **Saving defaults** changes only wordings touched in the panel or waiting for the next step;
+  a group counts every wording that is not plain built-in.
+- **The finished-step panel** says a step with no answer "may not have reached OpenRouter"
+  rather than calling it sent; the download's footer counts answers, not turns, as API calls.
+- **A bare `{note}`** keeps the built-in label, so a note always says it is the user's.
+- **Forget key** clears the stale-key warning.
+- Tests: first-sight Revise without `{other answers}`, the note body and the edited marks'
+  places in the download, Directed's middle rounds with saved defaults, a cut-off reply counted
+  as received, and Directed's Exchange with a recovering model (21 requests, as v1).
+Not changed: saved-default handling is tested in the browser, not by the node suites (they have
+no DOM); the name warning for blind wordings remains a courtesy (F6, as decided).
+
+### Fourth (narrow) pass on release 2
+Astra confirmed A6, A7 and the byte-for-byte Directed match, resolved or accepted 11 of 14, and
+found one leak and two regressions. Fixed:
+- **Edits are tied to where they were made** (`pendingFor`): a conversation, or the ask page
+  for the next question. An edit made for one is never sent in the other, by any route (How it
+  works → Back no longer carries an ask-page edit into an old conversation).
+- **A follow-up a model received empties the box**, so it cannot go out a second time as a note.
+- **Received** also counts OpenRouter reporting it processed the request (a 200 with usage),
+  and the page and download now say what was observed — "no model answered; left out of the
+  conversation" — rather than claiming nothing arrived. The per-model view says when nothing
+  came back and the request may not have reached OpenRouter.
+- The panel says an edit in Directed goes with the first round that uses that wording.
+- Tests: every answer in a first-sight Revise without `{other answers}`; a failed reveal stays
+  blind for the next message; the blind test fills `{absent}`, `{date}` and `{note}` too.
+Release 2 merges after this pass; Astra's four passes are recorded above.

@@ -121,6 +121,9 @@ concise — a few tight paragraphs at most.`,
     'Rewrite your answer to the original question in light of what the others said. Keep what ' +
     'held up, fix what did not, and say what you changed.',
 
+  // The user's note for one step, added after that step's instruction (C9).
+  note: '\n\nA note from the person who asked the question, for this step only: {note}',
+
   synthesis:
     'You are the synthesizer for this run. {roster} were asked: "{question}"{absent}\n\nHere is ' +
     'the entire conversation, in order:\n\n{conversation}\n\nWrite the strongest combined answer ' +
@@ -176,6 +179,11 @@ function newConversation({ question, team, date, mode = 'converse', id }) {
 function nextId(conv, prefix) { conv.seq = (conv.seq || 0) + 1; return prefix + conv.seq; }
 
 const askStep = conv => conv.steps.find(s => s.kind === 'ask');
+/** A model received a message if it answered it, began to (some of its answer came back),
+ *  or OpenRouter reported processing it (a 200 with usage). Anything less is no evidence it
+ *  arrived, and the message is left out of what the models see next. */
+const received = step => step.turns.some(t => t.ok || (t.text || '').trim() ||
+  (t.meta && t.meta.http === 200 && t.meta.usage && finite(t.meta.usage.total_tokens) > 0));
 const okTurns = step => step.turns.filter(t => t.ok);
 
 /** Everything a model could be shown, in record order: each user message, then that
@@ -185,7 +193,10 @@ function itemsBefore(conv, k) {
   const out = [];
   for (const step of conv.steps.slice(0, k)) {
     if (step.kind === 'synth') continue;
-    if (step.kind === 'ask' || step.kind === 'room' || step.kind === 'reply') {
+    // A message to the room, or to one model, counts as said once a model received it:
+    // answered it, or began to. One no model received is not part of the conversation:
+    // nobody is shown it later, and the synthesizer does not read it.
+    if (step.kind === 'ask' || ((step.kind === 'room' || step.kind === 'reply') && received(step))) {
       out.push({ id: step.id, kind: step.kind, step });
     }
     for (const t of okTurns(step)) out.push({ id: t.id, kind: 'answer', step, turn: t, seat: t.seat });
@@ -255,8 +266,17 @@ function planStep(conv, spec) {
     seat: spec.seat || null,          // reply: who it was for. synth: who wrote it.
     parent: spec.parent || null,      // reply: the answer its thread hangs under
     instruction: spec.instruction || null,
+    // The user's note for this step (C9). Only steps that send an instruction take one.
+    userNote: ['review', 'revise', 'synth'].includes(spec.kind) && spec.userNote ? String(spec.userNote) : '',
     started: new Date().toISOString(),
     turns: [],
+  };
+
+  // The wording of each template this step sends: the user's edit for this step or saved
+  // default if there is one (spec.instructions), else the built-in text.
+  const wording = key => {
+    const own = spec.instructions && spec.instructions[key];
+    return typeof own === 'string' ? own : BUILTIN[key];
   };
 
   const frameFor = seat => {
@@ -273,15 +293,17 @@ function planStep(conv, spec) {
         return { prompt: revealed ? 'room_message, room revealed' : 'room_message', shown: lead.concat(step.id), restated: restate() };
       case 'reply':
         return { prompt: revealed ? 'reply, room revealed' : 'reply', shown: lead.concat(step.id), restated: restate() };
-      case 'review': {
-        const prompt = !revealed ? 'critique'
-          : (spec.instruction === 'exchange' ? 'exchange' : 'reconsider');
-        return { prompt, shown: lead.concat(unreadFor(conv, seat, k).map(it => it.id)), restated: restate('reveals') };
-      }
+      case 'review':
       case 'revise': {
         const unread = unreadFor(conv, seat, k).map(it => it.id);
-        const prompt = !revealed ? 'revise, first sight' : unread.length ? 'revise' : 'revise, nothing new';
-        return { prompt, shown: lead.concat(unread), restated: restate('reveals') };
+        const prompt = spec.kind === 'review'
+          ? (!revealed ? 'critique' : spec.instruction === 'exchange' ? 'exchange' : 'reconsider')
+          : (!revealed ? 'revise, first sight' : unread.length ? 'revise' : 'revise, nothing new');
+        // A cross review or revise always carries what the model has not read: a wording that
+        // drops {other answers} gets them added after it (contentFor). So the step that shows
+        // the room always shows the answers too, and only what was shown counts as read.
+        const reveals = revealed || unread.some(id => idx[id] && idx[id].kind === 'answer' && idx[id].seat !== seat);
+        return { prompt, shown: lead.concat(unread), restated: restate(reveals ? 'reveals' : undefined) };
       }
       case 'synth':
         return { prompt: 'synthesis', shown: [], restated: false };
@@ -293,18 +315,19 @@ function planStep(conv, spec) {
   let seats;
   if (spec.kind === 'synth') seats = [spec.seat];
   else if (spec.kind === 'reply') seats = [spec.seat];
+  else if (spec.kind === 'review' && spec.revealedOnly) {
+    // A closing word answers what was put to a model by name: only models that have been in
+    // the room take part. The others catch up at the next cross review.
+    seats = conv.team.filter(s => mayReview(conv, s, k, idx) && revealedBefore(conv, s, k, idx));
+  }
   else if (spec.kind === 'review') seats = conv.team.filter(s => mayReview(conv, s, k, idx));
   else if (spec.kind === 'revise') seats = conv.team.filter(s => mayRevise(conv, s, k, idx));
   else seats = conv.team.slice();
   const sends = seats.map(seat => ({ seat, frame: frameFor(seat) }));
 
-  // Record the wording of every template this step sends: the user's edit for this step
-  // or saved default if there is one (spec.instructions), else the built-in text.
-  const wording = key => {
-    const own = spec.instructions && spec.instructions[key];
-    return typeof own === 'string' ? own : BUILTIN[key];
-  };
+  // Record the wording of every template this step sends.
   const keys = new Set();
+  if (step.userNote) keys.add('note');
   for (const { seat, frame } of sends) {
     keys.add(frame.prompt);
     if (typeof frame.restated === 'string') keys.add(frame.restated);
@@ -353,26 +376,83 @@ function contentFor(conv, k, turn, idx = itemIndex(conv)) {
   const shown = f.shown.filter(id => !(ask && id === ask.id)).map(id => idx[id]).filter(Boolean);
   let body;
   switch (step.kind) {
-    case 'ask': body = expand(tpl, { question: conv.question }); break;
+    case 'ask': body = withOwnWords(tpl, 'question', conv.question); break;
     case 'room':
-    case 'reply': body = expand(tpl, { message: step.text }); break;
+    case 'reply': body = withOwnWords(tpl, 'message', step.text); break;
     case 'review':
     case 'revise': {
       const others = new Set(shown.filter(it => it.kind === 'answer').map(it => it.seat)).size;
-      body = expand(tpl, {
-        'other answers': catchUp(shown),
-        'who else was': others === 1 ? 'another AI model, from another company, was'
-          : others + ' other AI models, from ' + others + ' other companies, were',
-        'it or each of them': others === 1 ? 'it' : 'each of them',
-      });
+      const vars = {};
+      // Who else was asked is filled in only alongside their answers.
+      if (others) {
+        vars['who else was'] = others === 1 ? 'another AI model, from another company, was'
+          : others + ' other AI models, from ' + others + ' other companies, were';
+        vars['it or each of them'] = others === 1 ? 'it' : 'each of them';
+      }
+      body = shown.length || placeholdersOf(tpl).includes('other answers')
+        ? withOwnWords(tpl, 'other answers', catchUp(shown), vars) : expand(tpl, vars);
       break;
     }
     case 'synth': return synthesisContent(conv, k);
     default: throw new Error('unknown step kind: ' + step.kind);
   }
-  const lead = f.restated
-    ? expand(templateFor(conv, step, f.restated === true ? 'restate' : f.restated), { question: conv.question }) : '';
-  return lead + body;
+  let lead = '';
+  if (f.restated) {
+    const rt = templateFor(conv, step, f.restated === true ? 'restate' : f.restated);
+    lead = placeholdersOf(rt).includes('question') ? expand(rt, { question: conv.question })
+      : withOwnWords(rt, 'question', conv.question) + '\n\n';
+  }
+  return lead + body + noteFor(conv, step);
+}
+
+/** What a step exists to carry is always sent (C8, C9): the user's own words, the other
+ *  answers in a cross review or revise, the question and conversation in a synthesis. A
+ *  wording that drops the placeholder gets the material added after it instead. */
+function withOwnWords(tpl, name, value, vars = {}) {
+  const out = expand(tpl, Object.assign({}, vars, { [name]: value }));
+  if (placeholdersOf(tpl).includes(name)) return out;
+  return out.trim() ? out.replace(/\s+$/, '') + '\n\n' + value : value;
+}
+
+/** The user's note for one step (C9): added after that step's instruction, marked as
+ *  theirs, for that step only. A follow-up or reply is the user's message already. */
+function noteFor(conv, step) {
+  if (!step.userNote) return '';
+  const tpl = templateFor(conv, step, 'note');
+  // Always its own paragraph, so a note can never run into the instruction before it.
+  const text = placeholdersOf(tpl).includes('note') ? expand(tpl, { note: step.userNote })
+    : [expand(tpl, {}).trim(), step.userNote].filter(Boolean).join(' ');
+  // A note always says whose it is: a wording that is nothing but {note} keeps the label.
+  const bare = !expand(tpl, { note: '' }).trim();
+  return '\n\n' + (bare ? expand(BUILTIN.note, { note: step.userNote }).trim() : text.replace(/^\s+/, ''));
+}
+
+/** The placeholders whose material is always sent, by wording: dropping one from the
+ *  wording adds the material after it rather than leaving it out. */
+const ALWAYS_SENT = {
+  ask: ['question'], room_message: ['message'], 'room_message, room revealed': ['message'],
+  reply: ['message'], 'reply, room revealed': ['message'], note: ['note'],
+  restate: ['question'], 'restate, blind': ['question'],
+  critique: ['other answers'], reconsider: ['other answers'], exchange: ['other answers'],
+  revise: ['other answers'], 'revise, first sight': ['other answers'],
+  synthesis: ['question', 'conversation'],
+};
+
+/** What one turn was sent, exactly as sent (C3): every message, system prompt first. */
+function sentTo(conv, k, turn) {
+  return messagesFor(conv, k, turn.seat, turn.frame);
+}
+
+/** The placeholders a template uses, in order of first appearance. */
+function placeholdersOf(tpl) {
+  return [...new Set([...String(tpl).matchAll(/\{([a-z][a-z ]*)\}/g)].map(m => m[1]))];
+}
+
+/** Placeholders the built-in wording of `key` uses that `text` has dropped. Dropping one
+ *  is allowed (C4 asks for a warning, not a block): the material is simply not inserted. */
+function missingPlaceholders(key, text) {
+  const have = new Set(placeholdersOf(text));
+  return placeholdersOf(BUILTIN[key] || '').filter(p => !have.has(p));
 }
 
 /** The room as a sentence, for the system prompt — built from who is seated. */
@@ -417,8 +497,9 @@ function synthesisContent(conv, k) {
   for (const st of conv.steps.slice(0, k)) {
     if (st.kind === 'synth') continue;
     blocks.push(`===== ROUND: ${st.name} =====`);
-    if (st.kind === 'room') blocks.push(`--- The person who asked the question, to the whole room ---\n${st.text}`);
-    if (st.kind === 'reply') blocks.push(`--- The person who asked the question, to ${SEAT[st.seat].label} alone ---\n${st.text}`);
+    const said = received(st);               // a message no model received was not said
+    if (st.kind === 'room' && said) blocks.push(`--- The person who asked the question, to the whole room ---\n${st.text}`);
+    if (st.kind === 'reply' && said) blocks.push(`--- The person who asked the question, to ${SEAT[st.seat].label} alone ---\n${st.text}`);
     for (const t of okTurns(st)) {
       blocks.push(`--- ${SEAT[t.seat].label} ---\n${t.text.trim()}`);
       spoke.add(t.seat);
@@ -432,8 +513,13 @@ function synthesisContent(conv, k) {
     ? ` ${missing.join(' and ')} ${missing.length > 1 ? 'were' : 'was'} seated but produced no ` +
       `usable answer in any round; do not attribute a position to ${missing.length > 1 ? 'them' : 'it'}.`
     : '';
-  return expand(templateFor(conv, step, 'synthesis'),
-    { roster, question: conv.question, absent, conversation: blocks.join('\n\n') });
+  const tpl = templateFor(conv, step, 'synthesis');
+  const vars = { roster, question: conv.question, absent, conversation: blocks.join('\n\n') };
+  let out = expand(tpl, vars);
+  const have = placeholdersOf(tpl);
+  if (!have.includes('question')) out = out.replace(/\s+$/, '') + `\n\nThe question was: ${conv.question}`;
+  if (!have.includes('conversation')) out = out.replace(/\s+$/, '') + '\n\n' + vars.conversation;
+  return out + noteFor(conv, step);
 }
 
 /* ------------------------------------------------------------ transport ---- */
@@ -490,7 +576,11 @@ async function streamOne(model, messages, onDelta, signal, key) {
         const payload = line.slice(5).trim();
         if (payload === '[DONE]') continue;
         let chunk;
-        try { chunk = JSON.parse(payload); } catch (_) { continue; }
+        try { chunk = JSON.parse(payload); } catch (_) {
+          // A data event that is not JSON means part of the answer may be missing.
+          if (!meta.error) meta.error = 'a damaged message in the answer stream';
+          continue;
+        }
         if (chunk.error) {
           meta.error = String(chunk.error.message || chunk.error.code || 'stream error');
           meta.errorDetail = chunk.error;
@@ -591,12 +681,17 @@ function choices(conv) {
   const revise = answered >= 2;
   const synth = answered >= 1;
   const avail = { review, revise, synth };
-  const last = [...conv.steps].reverse().find(s => s.kind !== 'reply');
+  // The path follows the last step for the whole room that is part of the conversation: a
+  // follow-up no model received does not move it.
+  const last = [...conv.steps].reverse().find(s => s.kind !== 'reply' && !(s.kind === 'room' && !received(s)));
   const path = ['review', 'revise', 'synth'];
   const from = !last ? -1 : { ask: 0, room: 0, review: 1, revise: 2, synth: 3 }[last.kind];
   let highlight = null;
   for (let i = from; i >= 0 && i < path.length; i++) if (avail[path[i]]) { highlight = path[i]; break; }
-  return { review, revise, synth, room: !!askStep(conv), highlight };
+  // A closing word answers what was put to a model by name, so it needs a model that has
+  // been in the room; before that it could only run as a first cross review.
+  const closing = answered >= 2 && conv.team.some(s => revealedBefore(conv, s, k) && mayReview(conv, s, k));
+  return { review, revise, synth, closing, room: !!askStep(conv), highlight };
 }
 
 /** The synthesizer: the user's pick if seated, else GPT if seated, else the first seat. */
@@ -628,11 +723,17 @@ const DIRECTED = [
  * anything at all, since only then would the synthesis have nothing to read.
  * Returns 'done', 'stopped', 'short' (fewer than two answering) or 'failed'.
  */
-async function runDirected(conv, hooks, synthSeat, onNotice = () => {}) {
+async function runDirected(conv, hooks, synthSeat, onNotice = () => {}, instructions, oneOff = {}) {
   let outcome = 'done';
+  // Saved defaults go with every round. An edit for the next step goes with the first round
+  // that sends that wording, and the rounds after it go back to the defaults (C4).
+  const left = Object.assign({}, oneOff);
+  const wordingNow = () => Object.assign({}, instructions, left);
+  const usedUp = step => { for (const k of Object.keys(step.sent || {})) delete left[k]; };
   for (let i = 0; i < DIRECTED.length; i++) {
     if (i > 0 && !conv.team.some(s => mayReview(conv, s, conv.steps.length))) { outcome = 'short'; break; }
-    const step = await runStep(conv, DIRECTED[i], hooks);
+    const step = await runStep(conv, Object.assign({ instructions: wordingNow() }, DIRECTED[i]), hooks);
+    usedUp(step);
     if (step.stopped) return 'stopped';
     const ok = okTurns(step).length;
     if (answeredSeats(conv).size === 0) {
@@ -641,7 +742,7 @@ async function runDirected(conv, hooks, synthSeat, onNotice = () => {}) {
     }
     if (ok < 2 && i + 1 < DIRECTED.length) { onNotice('short', step); outcome = 'short'; break; }
   }
-  const step = await runStep(conv, { kind: 'synth', seat: synthesizerFor(conv.team, synthSeat) }, hooks);
+  const step = await runStep(conv, { kind: 'synth', seat: synthesizerFor(conv.team, synthSeat), instructions: wordingNow() }, hooks);
   return step.stopped ? 'stopped' : outcome;
 }
 
@@ -766,6 +867,10 @@ function transcriptHtml(conv, css) {
       `<span class="seat-chip seat-${id}"><span class="dot"></span><span class="who">${SEAT[id].short}</span>` +
       `<span class="vendor">${SEAT[id].vendor}</span></span>`).join('')}</div></header><main>`);
 
+  // C7: a step sent with wording other than the built-in says so, here as on the page.
+  const editedMark = st => (editedKeys(st).length ? ' <span class="edited">edited instructions</span>' : '');
+  const noteHtml = st => (st.userNote ? `<div class="said"><span class="said-who">Your note for this step</span>` +
+    `<div class="said-body">${esc(st.userNote)}</div></div>` : '');
   const threadOf = rootId => conv.steps.filter(s => s.kind === 'reply' && s.parent === rootId);
   const turnHtml = (t, cls = '') => t.ok
     ? `<article class="turn seat-${t.seat}${cls}"><div class="turn-head">` +
@@ -779,7 +884,7 @@ function transcriptHtml(conv, css) {
     const replies = threadOf(rootId);
     if (!replies.length) return '';
     return `<div class="thread">${replies.map(r =>
-      `<div class="said"><span class="said-who">You, to ${esc(SEAT[r.seat].short)} alone</span>` +
+      `<div class="said${received(r) ? '' : ' unreceived'}"><span class="said-who">You, to ${esc(SEAT[r.seat].short)} alone${received(r) ? '' : ' — no answer; left out of the conversation'}${editedMark(r)}</span>` +
       `<div class="said-body">${esc(r.text)}</div></div>` +
       r.turns.map(t => turnHtml(t, ' in-thread')).join('')).join('')}</div>`;
   }
@@ -791,12 +896,12 @@ function transcriptHtml(conv, css) {
     if (st.kind === 'synth') {
       const t = st.turns[0];
       if (!t || !t.ok) {
-        parts.push(`<div class="synth"><div class="by">${esc(SEAT[st.seat].label)}</div>` +
+        parts.push(`<div class="synth"><div class="by">${esc(SEAT[st.seat].label)}${editedMark(st)}</div>${noteHtml(st)}` +
           `<p class="turn-status">This synthesis did not finish — ${esc((t && t.meta && t.meta.error) || 'no answer')}.</p></div>`);
         continue;
       }
       const { clean, confidence } = splitConfidence(t.text);
-      parts.push(`<div class="synth"><div class="by">${esc(synthByLine(st.seat))}</div>` +
+      parts.push(`<div class="synth"><div class="by">${esc(synthByLine(st.seat))}${editedMark(st)}</div>${noteHtml(st)}` +
         `<h2>The strongest answer the room can support</h2><div class="synth-body">${fmt(clean)}</div>` +
         (confidence == null ? '' :
           `<div class="conf"><span class="conf-label">Stated confidence</span>` +
@@ -805,17 +910,17 @@ function transcriptHtml(conv, css) {
       continue;
     }
     parts.push(`<section class="round"><div class="round-head"><span class="round-num">${String(n).padStart(2, '0')}</span>` +
-      `<h3 class="round-name">${esc(st.name)}</h3><span class="round-rule"></span></div>` +
+      `<h3 class="round-name">${esc(st.name)}</h3>${editedMark(st)}<span class="round-rule"></span></div>` +
       (st.note ? `<p class="round-note">${esc(st.note)}</p>` : '') +
-      (st.kind === 'room' ? `<div class="said"><span class="said-who">You, to the whole room</span>` +
-        `<div class="said-body">${esc(st.text)}</div></div>` : ''));
+      (st.kind === 'room' ? `<div class="said${received(st) ? '' : ' unreceived'}"><span class="said-who">You, to the whole room${received(st) ? '' : ' — no model answered; left out of the conversation'}</span>` +
+        `<div class="said-body">${esc(st.text)}</div></div>` : '') + noteHtml(st));
     for (const t of st.turns) parts.push(turnHtml(t));
     parts.push('</section>');
   }
 
   parts.push(`</main><footer><span>Produced by Room of Models in a browser tab. ${tot.turns} turns, ` +
     `${num(tot.tokens)} tokens, ${tot.cites} web sources, $${tot.cost.toFixed(2)} billed by OpenRouter. ` +
-    `Every turn is a real API call to the named vendor; any factual claims are the models' own.` +
+    `Every answer is a real API call to the named vendor; any factual claims are the models' own.` +
     `</span><span><code>${esc(conv.date)}</code></span></footer></div></body></html>`);
   return parts.join('\n');
 }
@@ -823,9 +928,10 @@ function transcriptHtml(conv, css) {
 /* ------------------------------------------------------------- exports ---- */
 const Engine = {
   API, MAX_TOKENS, FORMAT, SEATS, SEAT, DEFAULT_SYNTHESIZER, BUILTIN, STEP_NAMES, DIRECTED,
-  expand, templateFor, editedKeys, newConversation, itemsBefore, seenBy, revealedBefore, unreadFor,
+  expand, templateFor, editedKeys, sentTo, placeholdersOf, missingPlaceholders, ALWAYS_SENT,
+  newConversation, itemsBefore, seenBy, revealedBefore, unreadFor,
   planStep, contentFor, messagesFor, synthesisContent, roomRoster, streamOne, finish,
-  runStep, runDirected, choices, synthesizerFor, answeredSeats, ledger, splitConfidence,
+  runStep, runDirected, received, choices, synthesizerFor, answeredSeats, ledger, splitConfidence,
   esc, safeUrl, fmt, num, metaLine, synthByLine, transcriptHtml,
 };
 if (typeof module === 'object' && module.exports) module.exports = Engine;

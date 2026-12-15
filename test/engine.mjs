@@ -164,19 +164,61 @@ await test('No turn is ever placed in one model\'s messages twice', async () => 
   }
 });
 
-await test('A model whose only unread item is a message from the user still joins a cross review', async () => {
-  // Both answer Ask. Claude reviews, GPT fails. A reply to GPT fails too. Claude has read
-  // every answer there is, but not the user's reply to GPT, so it must be asked again.
-  const script = c => (c.model.startsWith('openai/') && c.perModel >= 2 && c.perModel <= 3) ? { status: 500 } : defaultScript(c);
+await test('A message no model received is not part of the conversation: nobody is shown it, the synthesizer skips it', async () => {
+  // A follow-up that every model fails, and a reply its model fails. Neither was received.
+  const script = c => (c.body.messages.at(-1).content.includes('NEVER-RECEIVED')) ? { status: 500 } : defaultScript(c);
   const { stub, conv, step } = room(script, ['opus', 'sol']);
   await step({ kind: 'ask' });
-  await step({ kind: 'review' });
-  await step({ kind: 'reply', seat: 'sol', parent: conv.steps[0].turns[1].id, text: 'USE-2024-PRICES' });
+  await step({ kind: 'room', text: 'NEVER-RECEIVED to the room' });
+  await step({ kind: 'reply', seat: 'sol', parent: conv.steps[0].turns[1].id, text: 'NEVER-RECEIVED by GPT' });
   const n = stub.calls.length;
   await step({ kind: 'review' });
-  const claude = stub.calls.slice(n).find(c => seatOf(c) === 'opus');
-  check(claude, 'Claude sat out a cross review with an unread message from the user');
-  check(claude.body.messages.at(-1).content.includes('USE-2024-PRICES'), 'Claude was not shown the message');
+  await step({ kind: 'synth', seat: 'sol' });
+  for (const c of stub.calls.slice(n)) check(!joined(c).includes('NEVER-RECEIVED'), `request ${c.n} carries a message no model received`);
+  // A follow-up that one model did receive is said, and the other catches up on it.
+  const script2 = c => (c.model.startsWith('openai/') && c.body.messages.at(-1).content === 'HALF-RECEIVED') ? { status: 500 } : defaultScript(c);
+  const b = room(script2, ['opus', 'sol']);
+  await b.step({ kind: 'ask' });
+  await b.step({ kind: 'room', text: 'HALF-RECEIVED' });
+  const m = b.stub.calls.length;
+  await b.step({ kind: 'review' });
+  const gpt = b.stub.calls.slice(m).find(c => seatOf(c) === 'sol');
+  check(gpt.body.messages.at(-1).content.includes('to the whole room ---\nHALF-RECEIVED'), 'GPT did not catch up on a message Claude received');
+});
+
+await test('A message a model began to answer was received, even if the answer was cut off (finding 4)', async () => {
+  const script = c => (c.body.messages.at(-1).content === 'FIX-TO-2024') ? { text: 'Starting to fix', finish: 'length' } : defaultScript(c);
+  const { stub, conv, step } = room(script, ['opus', 'sol']);
+  await step({ kind: 'ask' });
+  await step({ kind: 'reply', seat: 'opus', parent: conv.steps[0].turns[0].id, text: 'FIX-TO-2024' });
+  check(!conv.steps[1].turns[0].ok, 'setup: the reply should be cut off');
+  const n = stub.calls.length;
+  await step({ kind: 'review' });
+  await step({ kind: 'synth', seat: 'sol' });
+  const gpt = stub.calls.slice(n).find(c => seatOf(c) === 'sol' && c.body.messages.length > 1);
+  check(joined(gpt).includes('FIX-TO-2024'), 'GPT was not shown a correction Claude received');
+  check(!joined(gpt).includes('Starting to fix'), 'the cut-off answer reached GPT');
+  check(joined(stub.calls.at(-1)).includes('FIX-TO-2024'), 'the synthesizer did not read the correction');
+});
+
+await test('A message OpenRouter reports processing (200 with usage) counts as received, even with no text', async () => {
+  const script = c => c.body.messages.at(-1).content === 'BILLED-NO-TEXT' ? { text: '', usage: { prompt_tokens: 900, total_tokens: 900, cost: 0.01 } } : defaultScript(c);
+  const { conv, step } = room(script, ['opus', 'sol']);
+  await step({ kind: 'ask' });
+  const st = await step({ kind: 'room', text: 'BILLED-NO-TEXT' });
+  check(st.turns.every(t => !t.ok) && E.received(st), 'a processed message was treated as never received');
+});
+
+await test('A damaged event in the answer stream makes the answer a failure', async () => {
+  const enc = new TextEncoder();
+  globalThis.fetch = async () => new Response(new ReadableStream({ start(ctl) {
+    ctl.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"First half. "}}]}\n\n'));
+    ctl.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"second half lost\n\n'));
+    ctl.enqueue(enc.encode('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'));
+    ctl.close();
+  } }), { status: 200 });
+  const { text, meta } = await E.streamOne('x/y', [], () => {}, undefined, 'k');
+  check(text === 'First half. ' && !meta.ok && /damaged/.test(meta.error), JSON.stringify(meta));
 });
 
 await test('Revise asks every seated model, even one with nothing new to read', async () => {
