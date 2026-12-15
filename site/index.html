@@ -145,16 +145,16 @@
         <thead><tr><th>Seat</th><th>Model</th><th>Chosen because</th></tr></thead>
         <tbody>
           <tr class="seat-opus"><th scope="row"><span class="dot"></span>Claude <em>Anthropic</em></th>
-            <td><code>claude-opus-5.5</code></td><td>Highest aggregate reasoning score of the five.</td></tr>
+            <td><code>claude-fable-5.2</code></td><td>Highest aggregate reasoning score of the five.</td></tr>
           <tr class="seat-sol"><th scope="row"><span class="dot"></span>GPT <em>OpenAI</em></th>
-            <td><code>gpt-6-astra</code></td><td>The GPT-6 flagship. Also writes the synthesis.</td></tr>
+            <td><code>gpt-6.3-astra</code></td><td>The GPT-6.3 flagship. Also writes the synthesis.</td></tr>
           <tr class="seat-gemini"><th scope="row"><span class="dot"></span>Gemini <em>Google</em></th>
-            <td><code>gemini-4-argon</code></td><td>Google's flagship reasoning model.</td></tr>
+            <td><code>gemini-4-carbon</code></td><td>The strongest Gemini 4 model on aggregate reasoning.</td></tr>
           <tr class="seat-grok"><th scope="row"><span class="dot"></span>Grok <em>xAI</em></th>
             <td><code>grok-4.7</code></td><td>Searches hardest of the five in practice.</td></tr>
           <tr class="seat-meta"><th scope="row"><span class="dot"></span>Muse <em>Meta</em></th>
-            <td><code>muse-wonder</code></td><td>Weakest on aggregate, but beats the rest on some
-              reasoning tasks by a wide margin — a room wants that.</td></tr>
+            <td><code>muse-wonder</code></td><td>Lowest on aggregate. Seated for a different
+              lineage: a room needs disagreement more than another strong generalist.</td></tr>
         </tbody>
       </table>
     </div>
@@ -195,7 +195,8 @@
     </dl>
 
     <p class="how-foot">With all five seated, a four-round run is twenty-one API calls and costs
-      around five dollars, billed to you by OpenRouter — most of a run's cost is prompt tokens,
+      around six dollars, billed to you by OpenRouter — more when the reasoning models think
+      longer — most of a run's cost is prompt tokens,
       because every model re-reads the others each round. Quick mode is one round plus the
       synthesis, for about a fifth of that. Unseat anyone you do not want in the room.</p>
 

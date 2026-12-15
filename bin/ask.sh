@@ -5,7 +5,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 Q=${1:?usage: ask.sh "<question>"}
 
-: "${SEATS:=opus=anthropic/claude-opus-5.5 sol=openai/gpt-6-astra gemini=google/gemini-4-argon grok=x-ai/grok-4.7 meta=meta/muse-wonder}"
+: "${SEATS:=opus=anthropic/claude-fable-5.2 sol=openai/gpt-6.3-astra gemini=google/gemini-4-carbon grok=x-ai/grok-4.7 meta=meta/muse-wonder}"
 
 RUN_ID=$(date -u +%Y-%m-%dT%H%M%SZ)
 RUN_DIR="$ROOT/store/runs/$RUN_ID"
