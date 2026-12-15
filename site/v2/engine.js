@@ -36,7 +36,7 @@ const SEATS = [
   { id: 'meta',     model: 'meta/muse-wonder',           short: 'Muse',   vendor: 'Meta',      label: 'Muse (Meta)' },
 ];
 const SEAT = Object.fromEntries(SEATS.map(s => [s.id, s]));
-const DEFAULT_SYNTHESIZER = 'sol';   // deliberately not the model that wrote this page
+const DEFAULT_SYNTHESIZER = 'opus';  // Claude, David's choice (release 5); v1 keeps GPT
 
 /* ---------------------------------------------------------- instructions ----
  * The built-in instructions are the v1 prompts word for word, with what v1 spliced in
@@ -822,7 +822,7 @@ function choices(conv) {
   return { review, revise, synth, closing, room: !!askStep(conv), highlight };
 }
 
-/** The synthesizer: the user's pick if seated, else GPT if seated, else the first seat. */
+/** The synthesizer: the user's pick if seated, else Claude if seated, else the first seat. */
 function synthesizerFor(team, pick) {
   if (pick && team.includes(pick)) return pick;
   return team.includes(DEFAULT_SYNTHESIZER) ? DEFAULT_SYNTHESIZER : team[0];

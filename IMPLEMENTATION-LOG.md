@@ -473,3 +473,21 @@ bare 402 counts as no credit. Judgment calls:
   starts; Raise the limit says sign-in leaves the page, and the sign-in return now reopens the
   saved conversation (a private one is warned instead); "nothing left" only at zero, small
   amounts read "less than $0.01"; imported odd shapes cannot throw; long provider text wraps.
+
+## Four plain buttons, cost guesses out of sight, Claude writes the synthesis (PR #22)
+
+David: "I want 4 buttons that just say 'Cross review', 'Revise', 'Synthesize', and 'Send'.
+Send can open a text box or something. The cost info is interesting but does not need to be in
+your face. Also it's a 'guesstimate'. This can be wildly wrong and a big source of dsat. It
+really depends on how much the user asks for. Also I like Claude as the default author."
+
+- The bar is four equal buttons (2×2 on phones). Send opens the text box with Send to the
+  room; pressed again on an empty box it closes; words in the box keep it open (a note kept
+  after nobody answered opens it); sending closes it.
+- What each does and the cost guess are in each button's tooltip, said as a rough guess that
+  depends on how long the answers are. Guesses no longer drive any warning: the money panel
+  shows only when the key is used up. What OpenRouter actually billed stays in the cost line.
+- "Synthesis by" and the closing word sit on one quiet line under the buttons.
+- DEFAULT_SYNTHESIZER is now Claude ('opus'). A pick the user made is still remembered, so
+  a browser where GPT was once chosen keeps GPT until Claude is chosen. v1 keeps GPT; the
+  tests comparing Directed with v1 now name GPT explicitly.

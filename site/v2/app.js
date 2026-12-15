@@ -396,7 +396,10 @@ function paintNext() {
   set('do-synth', ch.synth, 'synth');
   $('do-exchange').disabled = state.busy || !ch.closing;
   $('do-exchange').parentElement.hidden = !ch.closing;
+  $('do-exchange').closest('.next-more').hidden = !ch.closing && !ch.synth;
   $('do-room').disabled = state.busy || !$('say').value.trim();
+  if ($('say').value.trim()) openSay(true);
+  $('do-send').disabled = state.busy;
   $('say-hint').hidden = !$('say').value.trim() || !(ch.review || ch.revise || ch.synth);
   $('open-instr').disabled = state.busy;
   paintPending();
@@ -439,25 +442,34 @@ function paintEstimates(ch) {
       'do-revise': ch.revise ? est(Object.assign({ kind: 'revise' }, note)) : null,
       'do-synth': ch.synth && seat ? est(Object.assign({ kind: 'synth', seat }, note)) : null,
       'do-room': say ? est({ kind: 'room', text: say }) : null,
+      'do-send': say ? est({ kind: 'room', text: say }) : null,
       'do-exchange': ch.closing ? est(Object.assign({ kind: 'review', instruction: 'exchange', revealedOnly: true }, note)) : null,
     };
     showEstimates();
   }, say ? 300 : 0);
 }
 const priceText = e => (e && e.priced ? `${e.usd < 0.01 ? 'under $0.01' : 'about ' + money(e.usd)}${e.priced < e.models ? ' or more' : ''}` : '');
+/** What each choice does, for its tooltip. */
+const STEP_SAYS = {
+  'do-review': 'Each model reads the others’ answers and responds.',
+  'do-revise': 'Each model rewrites its own answer.',
+  'do-synth': 'One model combines everything into a single answer.',
+  'do-send': 'Ask every model a follow-up question, or tell them something.',
+  'do-room': 'Ask every model this.',
+  'do-exchange': 'Each model answers what was put to it by name, and says the one thing to keep.',
+};
+/** The cost is a rough guess from what each model has cost so far: how long the answers
+ *  run decides the real figure, so it stays in the tooltip, never on the button. */
 function showEstimates() {
-  paintKeyLeftLine();
-  for (const [id, e] of Object.entries(estimateCache)) {
-    const b = $(id);
-    const cost = b.querySelector('.step-cost');
-    if (cost) {
-      cost.textContent = priceText(e);
-    } else {
-      // Send to the room and the closing word carry their price in their tooltip and label.
-      if (!b.dataset.base) b.dataset.base = b.textContent;
-      b.textContent = b.dataset.base + (priceText(e) ? ` (${priceText(e)})` : '');
-    }
+  for (const [id, says] of Object.entries(STEP_SAYS)) {
+    const p = priceText(estimateCache[id]);
+    $(id).title = says + (p ? `\nRough guess: ${p}. The real cost depends on how long the answers are.` : '');
   }
+}
+function openSay(open) {
+  $('say-box').hidden = !open;
+  $('do-send').setAttribute('aria-expanded', String(open));
+  $('do-send').classList.toggle('open', open);
 }
 
 /** Fill a synthesizer picker with the seated models; the remembered pick if seated. */
@@ -569,7 +581,7 @@ async function barStep(spec) {
   const note = $('say').value.trim();
   if (note && spec.kind !== 'room') spec = Object.assign({}, spec, { userNote: note });
   const step = await doStep(spec);
-  if (note && answered(step)) { $('say').value = ''; paintNext(); }
+  if (note && answered(step)) { $('say').value = ''; openSay(false); paintNext(); }
   else if (note && step) state.retained = { step: step.id, text: note };
   return step;
 }
@@ -1576,20 +1588,17 @@ function paintKeyInfo() {
   $('key-left-note').textContent = keyLeftText();
   $('key-left-note').hidden = !keyLeftText();
 }
-/** Above the next steps, only when it matters: the key is used up, or a step there may
- *  cost more than is left. Otherwise what is left shows quietly in the cost line. */
+/** Above the next steps, only when the key is used up. Otherwise what is left shows quietly
+ *  in the cost line and the connect dialog. Cost guesses never raise a warning: they can be
+ *  far off, since how long the answers run decides the real cost. */
 function paintKeyLeftLine() {
   const box = $('key-left');
   const left = keyLeft();
-  const empty = left === 0;
-  const over = left != null && Object.values(estimateCache).some(e => e && e.priced && e.usd > left);
-  box.hidden = !(empty || over);
+  box.hidden = left !== 0;
   if (box.hidden) return;
   const p = el('p');
-  const amount = dollars(left);
-  p.append(el('b', null, empty ? 'Nothing is left on this key.' : `${amount[0].toUpperCase() + amount.slice(1)} left on this key.`),
-    empty ? ` Its $${keyInfo().limit.toFixed(2)} limit is used up, so OpenRouter will turn steps away.`
-      : ' Some of these steps may cost more than that.');
+  p.append(el('b', null, 'Nothing is left on this key.'),
+    ` Its $${keyInfo().limit.toFixed(2)} limit is used up, so OpenRouter will turn steps away.`);
   const b = el('button', 'btn-quiet sm budget-reconnect', 'Raise the limit');
   b.type = 'button';
   b.dataset.limit = String(keyInfo().limit);
@@ -1812,11 +1821,17 @@ function init() {
     const text = $('say').value.trim();
     if (!text) { $('say').focus(); return; }
     doStep({ kind: 'room', text, note: NOTES.room }).then(step => {
-      if (step && E.received(step)) { $('say').value = ''; paintNext(); }
+      if (step && E.received(step)) { $('say').value = ''; openSay(false); paintNext(); }
       else if (step) state.retained = { step: step.id, text };
     });
   };
   $('do-room').addEventListener('click', sendRoom);
+  $('do-send').addEventListener('click', () => {
+    // Opens the box; pressed again on an empty box, closes it. Words in it keep it open.
+    const open = $('say-box').hidden || !!$('say').value.trim();
+    openSay(open);
+    if (open) $('say').focus();
+  });
   $('say').addEventListener('input', paintNext);
   $('say').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') sendRoom(); });
 
