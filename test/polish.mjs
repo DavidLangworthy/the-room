@@ -124,6 +124,45 @@ await test('A correction an earlier attempt showed arriving stays received after
   check(E.received(back.steps[1]), 'the evidence did not survive reopening');
 });
 
+await test('Money running out is recognised from OpenRouter\'s stated reason, whatever the status', async () => {
+  const meta = (http, detail, error) => ({ ok: false, http, error: error || (detail && detail.message) || `HTTP ${http}`, errorDetail: detail });
+  const kind = m => (E.budgetProblem(m) || {}).kind || null;
+  // The shapes in https://openrouter.ai/docs/api-reference/limits and /errors (read 2026-12-15).
+  const keyLimit = { code: 403, message: 'Budget limit exceeded (key). $20.00 of $20.00 used; resets never.',
+    metadata: { limit_source: 'openrouter_key_limit', scope: 'key_limit', limit_usd: 20, spend_usd: 20, resets_at: null } };
+  check(kind(meta(403, keyLimit)) === 'key', 'key limit as 403');
+  check(kind(meta(402, Object.assign({}, keyLimit, { code: 402 }))) === 'key', 'key limit as 402');
+  const k = E.budgetProblem(meta(403, keyLimit));
+  check(k.limit === 20 && k.spent === 20, 'the limit and spending were not read');
+  check(kind(meta(402, { code: 402, message: 'Insufficient credits', metadata: { limit_source: 'openrouter_credits' } })) === 'credits', 'credits');
+  // A bare 402 does not say whose money ran out: the account's or the key's.
+  check(kind(meta(402, { code: 402, message: 'Your account or API key has insufficient credits.' })) === 'money', 'a bare 402');
+  check(kind(meta(402, { code: 402, message: 'Budget limit exceeded (key). $20.00 of $20.00 used.' })) === 'key', 'a key limit without its reason');
+  // A rate limit is not a budget; a stream's own error code counts even inside a 200.
+  check(kind(meta(403, { code: 403, message: 'Rate limit exceeded' })) === null, 'a 403 rate limit');
+  check(kind(meta(429, { code: 429, message: 'Token limit exceeded' })) === null, 'a token limit');
+  check(kind(meta(200, { code: 402, message: 'Insufficient credits' })) === 'money', 'a 402 inside a stream');
+  // Odd shapes from an imported file never throw.
+  let threw = false;
+  try { E.budgetProblem({ ok: false, http: 402, errorDetail: { message: { toString: null }, metadata: { limit_source: 7 } } }); } catch (_) { threw = true; }
+  check(!threw, 'an object message threw');
+  check(kind(meta(402, { code: 402, message: 'In-flight budget exhausted', metadata: { limit_source: 'openrouter_in_flight_budget' } })) === 'busy', 'in flight');
+  check(kind(meta(403, { code: 403, message: 'Budget limit exceeded (workspace).', metadata: { limit_source: 'workspace_budget' } })) === 'budget', 'another budget');
+  check(kind(meta(503, { code: 503, message: 'Provider overloaded' })) === null, 'an outage is not a money problem');
+  check(kind(meta(401, { code: 401, message: 'No auth credentials found' })) === null, 'a bad key is not a money problem');
+  check(E.budgetProblem({ ok: true, http: 402 }) === null && E.budgetProblem({ ok: false, aborted: true, http: 402 }) === null, 'answered or stopped turns');
+  // The step reports the most pressing: no credit at all before one key's limit.
+  const step = { turns: [{ ok: false, meta: meta(403, keyLimit) }, { ok: false, meta: meta(402, { code: 402, message: 'x', metadata: { limit_source: 'openrouter_credits' } }) }, { ok: true, meta: { ok: true } }] };
+  check(E.stepBudgetProblem(step).kind === 'credits', 'the step did not report the most pressing problem');
+});
+
+await test('A 402 from the stub reaches the turn with OpenRouter\'s reason intact', async () => {
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: { code: 402, message: 'Insufficient credits', metadata: { limit_source: 'openrouter_credits' } } }), { status: 402 });
+  const conv = E.newConversation({ question: 'Q', team: ['opus', 'sol'], date: 'd' });
+  const st = await E.runStep(conv, { kind: 'ask' }, { key: 'k' });
+  check(st.turns.every(t => !t.ok) && E.stepBudgetProblem(st).kind === 'credits', 'not recognised end to end');
+});
+
 console.log(results.join('\n'));
 console.log(failures ? `\n${failures} FAILED` : '\nAll release 4 engine tests passed.');
 process.exit(failures ? 1 : 0);

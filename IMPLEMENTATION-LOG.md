@@ -433,3 +433,43 @@ where a user makes the choice then sees the rest."
   Ask is no longer described by the hidden "connect first" panel; focus moves to Ask when the
   button that opened the dialog disappears; sign-in errors open on the sign-in stage; the panel
   only promises "once on this device" with Stay connected on.
+
+## Money running out (PR #21)
+
+David asked what happens when the credits run out. OpenRouter refuses each request before it
+reaches a model and says why in `error.metadata.limit_source` (openrouter_credits,
+openrouter_key_limit, openrouter_in_flight_budget, or another budget). Its docs disagree on
+whether a key's own limit is a 402 or a 403, so the page reads the reason, not the status; a
+bare 402 counts as no credit. Judgment calls:
+
+- There is no top-up flow to build: OpenRouter documents no way for another site to start a
+  purchase. The notice links to openrouter.ai/settings/credits (credits) or settings/keys
+  (raising a key's limit), and for a key limit offers "Connect again with a higher limit",
+  which opens sign-in with twice the old limit filled in (at least $20).
+- One Try again retries every failed answer in the step together, so topping up and carrying
+  on is one press, not five.
+- "Left on this key" comes from `GET /api/v1/key`, which any key can call (CORS allows it).
+  The account balance needs a management key, so it is not shown. It is asked for at start,
+  after connecting and after every step; if the ask fails nothing is shown, never a guess.
+  Step estimates say when they exceed what is left.
+- A stray "}" left in v2.css by PR #20 silently dropped the first rule after it; removed, and
+  test/css.mjs now checks every stylesheet's braces balance.
+- David found the step choices messy: three boxes of different widths, ragged on the right,
+  the Synthesize picker bolted on, and the price (later also a warning) appended to each
+  description. They are now an even row of three cards (one column below 720px): name,
+  description, and the price on its own last line, level across the row; the Synthesize
+  picker sits in its card's bottom corner. Warnings no longer repeat on every card: one small
+  panel above the steps says when the key is used up or nearly so, with Raise the limit.
+  Round notices put their words first and their actions (Add credits / Raise the limit, Try
+  them all again, Copy diagnostics) in one row of buttons.
+- Astra's short review (11 findings, hold) — fixed: retrying the refused answers now clears the
+  kept note and the "left out" mark once a model has the message (a follow-up could otherwise
+  go out twice); only the latest ask for the key's figures paints, a failed or unclear answer
+  shows nothing, and a figure belongs to the key it was asked for (no stale figure after a key
+  change or Disconnect); a 402 without a stated reason is "account credits or this key's
+  limit", not assumed to be credits; a 403 counts only if it says "budget", and a stream's own
+  error code counts; notices count and retry only the answers turned away for money, are
+  worded in the past tense (true when reopened), and lose their buttons once a newer step
+  starts; Raise the limit says sign-in leaves the page, and the sign-in return now reopens the
+  saved conversation (a private one is warned instead); "nothing left" only at zero, small
+  amounts read "less than $0.01"; imported odd shapes cannot throw; long provider text wraps.

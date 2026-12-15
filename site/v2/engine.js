@@ -680,6 +680,49 @@ async function runStep(conv, spec, hooks = {}) {
   return step;
 }
 
+/* ------------------------------------------------------- money run out ----
+ * OpenRouter refuses a request before it reaches a model when money runs out, and says
+ * why in error.metadata.limit_source (its docs disagree on whether a key's own limit gives
+ * 402 or 403, so the reason is read, not the status). Documented reasons:
+ *   openrouter_credits          the account's balance cannot cover the request
+ *   openrouter_key_limit        this key's own spending limit is used up
+ *   openrouter_in_flight_budget too much spending already in flight: wait and retry
+ * Any other limit_source is another budget (a workspace's or an organisation's).
+ * https://openrouter.ai/docs/api-reference/limits (read 2026-12-15) */
+function budgetProblem(meta) {
+  if (!meta || meta.ok || meta.aborted) return null;
+  const d = meta.errorDetail && typeof meta.errorDetail === 'object' ? meta.errorDetail : {};
+  const md = d.metadata && typeof d.metadata === 'object' ? d.metadata : {};
+  const src = typeof md.limit_source === 'string' ? md.limit_source : '';
+  const message = typeof meta.error === 'string' && meta.error ? meta.error : typeof d.message === 'string' ? d.message : '';
+  // A stream can carry its error inside a 200 response, so the error's own code counts first.
+  const code = typeof d.code === 'number' ? d.code : meta.http;
+  const money = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const facts = {
+    limit: money(md.limit_usd), spent: money(md.spend_usd),
+    resets: typeof md.resets_at === 'string' ? md.resets_at : null, message,
+  };
+  const as = kind => Object.assign({ kind }, facts);
+  if (src === 'openrouter_key_limit') return as('key');
+  if (src === 'openrouter_credits') return as('credits');
+  if (src === 'openrouter_in_flight_budget') return as('busy');
+  if (src) return as('budget');
+  // No stated reason. A 402 is a lack of money, but OpenRouter's own wording ("Your account or
+  // API key has insufficient credits") does not say whose: 'money' leaves that open.
+  if (code === 402) return as(/budget limit exceeded \(key\)/i.test(message) ? 'key' : 'money');
+  // A 403 is a budget only when it says so: "Rate limit exceeded" is not one.
+  if (code === 403 && /\bbudget\b/i.test(message)) return as('budget');
+  return null;
+}
+
+/** The most pressing money problem among a step's failed answers, or null. */
+function stepBudgetProblem(step) {
+  const order = ['credits', 'key', 'money', 'budget', 'busy'];
+  const found = step.turns.map(t => (t.ok ? null : budgetProblem(t.meta))).filter(Boolean);
+  found.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+  return found[0] || null;
+}
+
 /* ------------------------------------------------------------ try again ---- */
 
 /** Try one failed answer again, alone. Only in the latest step: nothing after it can have
@@ -1021,7 +1064,7 @@ const Engine = {
   expand, templateFor, editedKeys, sentTo, placeholdersOf, missingPlaceholders, ALWAYS_SENT,
   newConversation, itemsBefore, seenBy, revealedBefore, unreadFor,
   planStep, contentFor, messagesFor, synthesisContent, roomRoster, streamOne, finish,
-  runStep, runDirected, received, retryTurn, estimate, choices, synthesizerFor, answeredSeats, ledger, splitConfidence,
+  runStep, runDirected, received, retryTurn, estimate, budgetProblem, stepBudgetProblem, choices, synthesizerFor, answeredSeats, ledger, splitConfidence,
   esc, safeUrl, fmt, num, metaLine, synthByLine, transcriptHtml,
 };
 if (typeof module === 'object' && module.exports) module.exports = Engine;
