@@ -176,6 +176,93 @@ await test('A turn that was in flight when the page closed reopens as interrupte
   check(!nextRequests(back).includes('HALF-WRITTEN'), 'an interrupted answer reached a request');
 });
 
+/* --- added after the cross-vendor review of release 3 ------------------------------ */
+await test('A stale copy never undoes a deletion or a newer save from another tab (F1)', async () => {
+  const S = H.makeStore(H.memoryBackend());
+  const conv = await sampleConversation();
+  await S.write(conv);
+  const otherTab = structuredClone(conv);
+  await S.write(conv);                                   // this tab moves on: rev 2
+  let err = null;
+  try { await S.write(otherTab); } catch (e) { err = e; }
+  check(err && err.conflict === 'changed', 'a stale tab overwrote a newer save');
+  await S.remove(conv.id);
+  err = null;
+  try { await S.write(conv); } catch (e) { err = e; }
+  check(err && err.conflict === 'deleted' && (await S.read(conv.id)) === null, 'a save brought a deleted conversation back');
+});
+
+await test('Import keeps revisions and dates, keeps the newer copy, and can restore a deleted one (F7, F18)', async () => {
+  const S = H.makeStore(H.memoryBackend());
+  const a = await sampleConversation('Older question'); a.created = '2026-01-01T10:00:00.000Z';
+  const b = await sampleConversation('Newer question'); b.created = '2026-02-01T10:00:00.000Z';
+  await S.write(a); await S.write(b);
+  const zip = H.exportZip([b, a], E, '');
+  const T = H.makeStore(H.memoryBackend());
+  const got = await H.importZip(zip, E);
+  for (const c of got.conversations) await T.restore(c);
+  const list = await T.list();
+  check(list.map(x => x.title).join() === 'Newer question,Older question', `order: ${list.map(x => x.title)}`);
+  check(list.every((x, i) => x.rev === 1 && x.updated === [b, a][i].updated), 'revision or date changed on import');
+  check(!(await T.restore(got.conversations[0])), 'an equal copy was imported twice');
+  await T.remove(b.id);
+  check(await T.restore(got.conversations.find(c => c.id === b.id)), 'a deliberate import could not restore a deleted one');
+});
+
+await test('Imported frames may name only what that step could have sent (F3), and ok needs the evidence (F4)', async () => {
+  const conv = await sampleConversation();
+  const raw = JSON.parse(JSON.stringify(conv));
+  raw.steps[0].turns[0].frame.shown.push(raw.steps[0].turns[1].id);   // Claude's Ask "saw" GPT's answer
+  const grok = raw.steps[0].turns.find(t => t.seat === 'grok');      // failed in sampleConversation
+  grok.ok = true; grok.text = 'CUT OFF ANSWER';
+  const back = H.sanitizeConversation(raw, E);
+  check(JSON.stringify(back.steps[0].turns[0].frame.shown) === JSON.stringify([back.steps[0].id]), 'an Ask frame kept another answer');
+  check(!back.steps[0].turns.find(t => t.seat === 'grok').ok, 'a turn with failure metadata imported as answered');
+  const bad = JSON.parse(JSON.stringify(conv));
+  bad.steps[0].turns[0].frame.prompt = 'critique';
+  check(H.sanitizeConversation(bad, E) === null, 'an Ask turn claiming a cross review prompt was accepted');
+});
+
+await test('Inherited names are not seats or wordings (F5); nothing real is cut short (F6); the id counter comes from the ids (F14)', async () => {
+  const conv = await sampleConversation();
+  const raw = JSON.parse(JSON.stringify(conv));
+  raw.steps[1].turns[0].seat = '__proto__';
+  check(H.sanitizeConversation(raw, E) === null, 'a turn for seat __proto__ was accepted');
+  const raw2 = JSON.parse(JSON.stringify(conv));
+  raw2.steps[3].sent.constructor = 'x';
+  check(!Object.hasOwn(H.sanitizeConversation(raw2, E).steps[3].sent || {}, 'constructor'), 'an inherited wording name was kept');
+  const long = JSON.parse(JSON.stringify(conv));
+  long.question = 'Q'.repeat(150000);
+  check(H.sanitizeConversation(long, E).question.length === 150000, 'a long question was cut');
+  const big = JSON.parse(JSON.stringify(conv)); big.seq = 9999999;
+  check(H.sanitizeConversation(big, E).seq === conv.seq, 'the id counter was taken from the file');
+});
+
+await test('A damaged zip is refused; an export never names a folder outside itself (F2, F17)', async () => {
+  const conv = await sampleConversation();
+  conv.created = '../../evil';
+  const zip = H.exportZip([conv], E, '');
+  for (const n of Object.keys(H.readZip(zip))) check(!n.includes('..') && !n.startsWith('/'), `entry ${n}`);
+  const ok = H.makeZip([{ name: 'a/conversation.json', text: '{"x":1}' }]);
+  const dmg = ok.slice(); dmg[30 + 'a/conversation.json'.length + 2] ^= 1;     // flip one bit of the data
+  let msg = '';
+  try { await H.readZip(dmg)['a/conversation.json'](); } catch (e) { msg = e.message; }
+  check(/damaged/.test(msg), 'a damaged entry was read as whole');
+});
+
+await test('An error that echoes the key is stored without it, and failure details survive reopening (F19, F24)', async () => {
+  const KEY = 'sk-or-v1-SECRETSECRET';
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: `bad key ${KEY}`, code: 401, metadata: { raw: KEY } } }), { status: 401 });
+  const { meta } = await E.streamOne('x/y', [], () => {}, undefined, KEY);
+  check(!JSON.stringify(meta).includes(KEY), 'the key survived in the error');
+  const conv = E.newConversation({ question: 'q', team: ['opus', 'sol'], date: 'd' });
+  conv.steps.push({ id: 's1', kind: 'ask', name: 'Ask', text: 'q', turns: [{ id: 't2', seat: 'opus', model: 'm', frame: { prompt: 'ask', shown: ['s1'], restated: false }, text: '', ok: false, meta }] });
+  conv.seq = 2;
+  const back = H.sanitizeConversation(JSON.parse(JSON.stringify(conv)), E);
+  const m = back.steps[0].turns[0].meta;
+  check(m.errorBody && m.errorDetail && m.http === 401, 'diagnostics were dropped on reopen');
+});
+
 console.log(results.join('\n'));
 console.log(failures ? `\n${failures} FAILED` : '\nAll history tests passed.');
 process.exit(failures ? 1 : 0);

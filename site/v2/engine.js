@@ -554,7 +554,7 @@ async function streamOne(model, messages, onDelta, signal, key) {
         }
       } catch (_) { /* not JSON; the status and raw body are all we have */ }
       meta.error = detail;
-      return { text, meta: finish(meta, t0, text) };
+      return { text, meta: finish(redactKey(meta, key), t0, text) };
     }
 
     const reader = res.body.getReader();
@@ -606,7 +606,20 @@ async function streamOne(model, messages, onDelta, signal, key) {
     meta.error = e.name === 'AbortError' ? 'stopped' : `${e.name}: ${e.message}`;
     meta.aborted = e.name === 'AbortError';
   }
-  return { text, meta: finish(meta, t0, text) };
+  return { text, meta: finish(redactKey(meta, key), t0, text) };
+}
+
+/** A provider's error can echo the key it was sent. Errors are kept (for diagnostics, and in
+ *  saved history), so the key is taken out of them first. */
+function redactKey(meta, key) {
+  if (!key || key.length < 8) return meta;
+  const cut = v => (typeof v === 'string' ? v.split(key).join('[your key]') : v);
+  meta.error = cut(meta.error);
+  meta.errorBody = cut(meta.errorBody);
+  if (meta.errorDetail) {
+    try { meta.errorDetail = JSON.parse(cut(JSON.stringify(meta.errorDetail))); } catch (_) { meta.errorDetail = null; }
+  }
+  return meta;
 }
 
 const FAILED_FINISH = {
@@ -846,6 +859,8 @@ function transcriptHtml(conv, css) {
     `<meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<title>Room of Models — ${esc(conv.question.slice(0, 70))}</title><style>${css}` +
     `.turn.live .turn-body::after{display:none}@media print{.turn,.tp{break-inside:avoid}}` +
+    // The page's own layout reserves room for its history panel; the file has none.
+    `body{padding-left:0!important}.history,.hist-scrim{display:none!important}` +
     `</style></head><body><div class="shell">`;
   const roomSteps = conv.steps.filter(s => s.kind !== 'reply');
   // The file says only what happened: how many rounds of argument actually produced an answer.

@@ -254,3 +254,37 @@ no DOM); the name warning for blind wordings remains a courtesy (F6, as decided)
   the panel saying where history is kept and that Private keeps one out.
 - **The address.** v2 already redirects the default Azure hostname to roomofmodels.site, so
   history has one home. The `www` name still needs an Azure change (not made: David's call).
+
+### Cross-vendor review of release 3 (GPT-6.3 Astra, read-only)
+24 findings: 1 blocker, 14 major, 8 minor, 1 nit. Fixed:
+- **Private at start-up (blocker, F8).** Asking waits for the saved settings; if the Private
+  switch cannot be read, it is taken as on.
+- **Two tabs (F1).** A save reads and writes in one transaction, on top of the revision it was
+  read from. If another tab has since continued or deleted the conversation, nothing is
+  written, the page says this copy is no longer being saved, and the history keeps the other
+  tab's version.
+- **Import (F2–F7, F13–F18).** Revisions and dates are kept, so order and "which copy is newer"
+  survive a move (F7, F18); importing is how a deleted conversation comes back. Every frame is
+  checked against what its kind of step could have sent (an Ask shows only its question, a
+  cross review only earlier items, never the model's own answers) (F3); a turn is answered only
+  with the same evidence the live page requires (F4); seats and wordings are own properties
+  only (F5); limits are far above anything the page writes, and a value over one refuses the
+  file rather than shortening it (F6); the id counter comes from the ids (F14); repeated
+  references are dropped and the whole import is bounded (F15); the file size limit is 1 GB
+  (F16); each entry's checksum and length are checked (F17); export folder names use only a
+  checked date (F2). Saved instructions in an imported file are offered, listed, and applied
+  only on the user's say-so (F13).
+- **The open conversation (F9, F11).** Deleting it clears the page and the question box; a
+  private question is cleared on New question. A late history read cannot replace a run that
+  started meanwhile, and a step's callbacks only draw into the conversation they belong to.
+- **Saving (F10, F12, F22).** "Your move" appears once the save has landed ("saving…" until
+  then); closing the page mid-answer or mid-save asks first. A failed save is reported per
+  conversation; Save keeps the private mark until the write commits. Bulk import and delete
+  report what was done and refresh the list even on failure.
+- **Errors (F19, F24).** A key echoed in a provider's error is cut out before anything is
+  stored or exported; failure details survive reopening for Copy diagnostics.
+- **Wording (F20).** "Where your data goes" says that continuing a conversation sends its earlier
+  answers to OpenRouter again, and that Private and a private window keep nothing.
+- **Drawer (F21), download (F23).** The page behind the drawer is inert while it is open and
+  focus returns to History; Escape while renaming cancels the rename only. The downloaded file
+  no longer leaves room for a history panel it does not have.

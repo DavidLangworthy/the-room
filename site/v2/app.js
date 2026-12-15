@@ -28,6 +28,8 @@ const state = {
   store: null,          // the history store (history.js); settings live there too
   historyOk: false,     // false when this browser will not keep anything
   private: false,       // the Private switch: new conversations are not saved (D11)
+  historyReady: null,   // settles once the saved settings (Private above all) are loaded
+  nav: 0,               // bumped by every change of conversation, so a late read cannot win
 };
 
 const NOTES = {
@@ -313,20 +315,34 @@ function setKeepable() {
 }
 
 /* ------------------------------------------------------------ running ---- */
-function hooks() {
+/** The callbacks for one step. They belong to the conversation the step runs in: if the
+ *  page has moved on to another one, the record is still saved, but nothing is drawn. */
+function hooks(conv = state.conv) {
+  const here = () => state.conv === conv;
   return {
     key: state.key,
     signal: state.controller.signal,
-    onStep: step => { drawStep(step); $('stage-now').textContent = (VERBS[step.kind] || step.name) + '…'; persist(state.conv); },
-    onTurn: (step, turn) => drawTurn(step, turn),
+    onStep: step => {
+      persist(conv);
+      if (!here()) return;
+      drawStep(step);
+      $('stage-now').textContent = (VERBS[step.kind] || step.name) + '…';
+    },
+    onTurn: (step, turn) => { if (here()) drawTurn(step, turn); },
     onDelta: (step, turn, chunk) => {
+      if (!here()) return;
       const t = turnEls.get(turn.id);
       if (!t) return;
       t.body.textContent += chunk;
       if (step.kind !== 'synth') t.body.scrollIntoView({ block: 'nearest' });
     },
     // Saved after every completed answer: a closed tab loses at most what was in flight.
-    onTurnDone: (step, turn) => { paintTurn(step, turn); paintLedger(); persist(state.conv); },
+    onTurnDone: (step, turn) => {
+      persist(conv);
+      if (!here()) return;
+      paintTurn(step, turn);
+      paintLedger();
+    },
   };
 }
 
@@ -377,9 +393,19 @@ async function barStep(spec) {
 
 function finishWork(stopped) {
   state.busy = false;
-  persist(state.conv);
+  const conv = state.conv;
+  const done = stopped ? 'stopped' : 'your move';
   $('stop').disabled = true;
-  $('stage-now').textContent = stopped ? 'stopped' : 'your move';
+  // "Your move" only once what was said is safely saved; until then it says so.
+  if (conv && !conv.private && state.historyOk) {
+    $('stage-now').textContent = 'saving…';
+    persist(conv).then(() => {
+      if (state.conv === conv && !state.busy) $('stage-now').textContent = done;
+      renderHistory();
+    });
+  } else {
+    $('stage-now').textContent = done;
+  }
   paintLedger();
   paintNext();
   setKeepable();
@@ -396,6 +422,10 @@ async function start() {
   if (!question) { $('question').focus(); return; }
   if (!state.key) { openKey('Add your key, then press Ask the room again.'); return; }
   if (!state.team.length || state.busy) return;
+  // The saved settings, Private above all, decide how this conversation is kept: wait for them.
+  await state.historyReady;
+  if (state.busy) return;
+  state.nav++;
 
   const date = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   state.conv = E.newConversation({ question, team: state.team, date, mode: state.mode });
@@ -805,8 +835,12 @@ async function initHistory() {
       await state.store.setSetting('synthesizer', state.synthPick);
       try { localStorage.removeItem(LS_SYNTH); } catch (_) {}
     }
+  } catch (_) { /* the other settings stay as loaded */ }
+  try {
     state.private = (await state.store.getSetting('private', false)) === true;
-  } catch (_) { /* settings stay as loaded */ }
+  } catch (_) {
+    state.private = true;          // if the switch cannot be read, assume it was on
+  }
   fillAskPicker();
   $('private').checked = state.private;
   $('private').disabled = !state.historyOk;
@@ -819,18 +853,25 @@ async function initHistory() {
 
 /** Save the open conversation as it is now. Writes are queued so they land in order. */
 let saving = Promise.resolve();
+let savesPending = 0;
 function persist(conv) {
-  if (!conv || conv.private || !state.historyOk || !state.store) return saving;
+  if (!conv || conv.private || conv.unsaved || !state.historyOk || !state.store) return saving;
   const firstSave = !conv.rev;
-  saving = saving.then(() => state.store.write(conv)).then(() => {
+  savesPending++;
+  saving = saving.then(() => (conv.unsaved ? null : state.store.write(conv))).then(() => {
     if (firstSave) renderHistory();
-  }).catch(() => {
-    if (!persist.warned) {
-      persist.warned = true;
-      notice('<b>This conversation could not be saved in this browser.</b> Storage may be full. ' +
-        'Export keeps a copy.');
+  }).catch(e => {
+    // Stop saving this copy, and say why, once per conversation. A copy that another tab
+    // has continued or deleted is never written over: that would undo the other tab.
+    if (conv.unsaved) return;
+    conv.unsaved = e.conflict || 'failed';
+    const why = e.conflict === 'deleted' ? 'It was deleted from the history in another tab.'
+      : e.conflict === 'changed' ? 'It was continued in another tab; reopen it from the history to see that.'
+      : 'This browser would not store it (storage may be full).';
+    if (state.conv === conv) {
+      notice(`<b>This conversation is no longer being saved.</b> ${E.esc(why)} Export keeps a copy of what is on this page.`);
     }
-  });
+  }).finally(() => { savesPending--; });
   return saving;
 }
 
@@ -889,7 +930,8 @@ function renameItem(li, it) {
   };
   input.addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); finish(true); }
-    if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    // Escape here cancels the rename only, not the whole drawer.
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
   });
   input.addEventListener('blur', () => finish(true));
 }
@@ -898,12 +940,23 @@ async function deleteConversation(it) {
   if (state.busy && state.conv && state.conv.id === it.id) return;
   if (!confirm(`Delete “${it.title}”? It is removed from this browser and cannot be brought back.`)) return;
   await saving;
-  await state.store.remove(it.id);
-  if (state.conv && state.conv.id === it.id) {
-    state.conv = null;
-    showView('ask');
-  }
+  try { await state.store.remove(it.id); }
+  catch (_) { $('hist-msg').textContent = 'That conversation could not be deleted.'; renderHistory(); return; }
+  if (state.conv && state.conv.id === it.id && !state.busy) forgetOpen();
   renderHistory();
+}
+
+/** The open conversation is gone: take it off the screen, question included, so the next
+ *  person at this browser does not find it on the ask page. */
+function forgetOpen() {
+  const q = state.conv && state.conv.question;
+  state.conv = null;
+  state.nav++;
+  stepEls.clear(); turnEls.clear();
+  $('steps').textContent = '';
+  $('run-question').textContent = '';
+  if (q && $('question').value.trim() === q) $('question').value = '';
+  showView('ask');
 }
 
 async function deleteAll() {
@@ -911,19 +964,25 @@ async function deleteAll() {
   if (!confirm('Delete every saved conversation from this browser? This cannot be undone. ' +
     'Export first if you want a copy.')) return;
   await saving;
-  await state.store.removeAll();
-  if (state.conv && !state.conv.private) { state.conv = null; showView('ask'); }
+  try { await state.store.removeAll(); }
+  catch (_) { $('hist-msg').textContent = 'Not everything could be deleted. What is still here is listed.'; }
+  if (state.conv && !state.conv.private && !(await state.store.read(state.conv.id))) forgetOpen();
   renderHistory();
 }
 
 /** Reopen a saved conversation exactly as it ran (D3), ready to continue (D4). */
 async function openConversation(id) {
   if (state.busy) return;
+  const ticket = ++state.nav;
   await saving;
   const raw = await state.store.read(id);
+  // Something else happened while this was being read (a question was asked, another
+  // conversation opened): that wins, and this read is dropped.
+  if (ticket !== state.nav || state.busy) return;
   // Even our own database goes through the same checks as an imported file: it also
   // turns an answer that was still arriving when the page closed into an interruption.
-  const conv = raw && H.sanitizeConversation(raw, E);
+  const info = {};
+  const conv = raw && H.sanitizeConversation(raw, E, info);
   if (!conv) { alert('This conversation could not be opened.'); return; }
   state.conv = conv;
   state.pending = {};
@@ -941,7 +1000,8 @@ async function openConversation(id) {
   paintNext();
   setKeepable();
   paintPrivate();
-  if (JSON.stringify(raw.steps) !== JSON.stringify(conv.steps)) persist(conv);   // record the interruption
+  if (info.interrupted) persist(conv);   // record the interruption, and nothing else
+  $('run-question').focus();
   renderHistory();
 }
 
@@ -1009,7 +1069,7 @@ async function exportAll() {
 async function importFile(file) {
   const say = msg => { $('hist-msg').textContent = msg; };
   if (!file) return;
-  if (file.size > 64 * 1024 * 1024) { say('That file is too large to be a Room of Models export.'); return; }
+  if (file.size > 1024 * 1024 * 1024) { say('That file is too large to import here.'); return; }
   let got;
   try {
     got = await H.importZip(new Uint8Array(await file.arrayBuffer()), E);
@@ -1017,37 +1077,54 @@ async function importFile(file) {
     say(e.message || 'That file could not be read.');
     return;
   }
-  let added = 0, kept = 0;
-  for (const conv of got.conversations) {
-    const mine = await state.store.read(conv.id);
-    // The newer copy wins; an older or equal copy of one already here is left alone.
-    if (mine && (mine.rev || 0) >= (conv.rev || 0)) { kept++; continue; }
-    await state.store.write(conv);
-    added++;
-  }
-  if (got.settings) {
-    if (got.settings.instructions && !Object.keys(state.defaults).length && Object.keys(got.settings.instructions).length) {
-      state.defaults = got.settings.instructions;
-      await saveDefaults();
+  let added = 0, kept = 0, failed = 0;
+  try {
+    for (const conv of got.conversations) {
+      // The newer copy wins, with its own revision and dates; an older or equal copy of one
+      // already here is left alone.
+      try { if (await state.store.restore(conv)) added++; else kept++; }
+      catch (_) { failed++; }
     }
-    if (got.settings.synthesizer && !state.synthPick) rememberSynth(got.settings.synthesizer);
+  } finally {
+    const bits = [`Imported ${added} conversation${added === 1 ? '' : 's'}.`];
+    if (kept) bits.push(`${kept} ${kept === 1 ? 'was' : 'were'} already here.`);
+    if (got.refused) bits.push(`${got.refused} could not be read and ${got.refused === 1 ? 'was' : 'were'} skipped.`);
+    if (failed) bits.push(`${failed} could not be stored (storage may be full).`);
+    say(bits.join(' '));
+    renderHistory();
   }
-  const bits = [`Imported ${added} conversation${added === 1 ? '' : 's'}.`];
-  if (kept) bits.push(`${kept} ${kept === 1 ? 'was' : 'were'} already here.`);
-  if (got.refused) bits.push(`${got.refused} could not be read and ${got.refused === 1 ? 'was' : 'were'} skipped.`);
-  say(bits.join(' '));
-  renderHistory();
+  // Saved instructions in the file are someone's wording for every future question: offered,
+  // shown, and used only if the user says so.
+  const ins = got.settings && got.settings.instructions;
+  if (ins && Object.keys(ins).length) {
+    const b = el('button', 'linkish', 'Use them as my defaults');
+    b.type = 'button';
+    b.addEventListener('click', async () => {
+      const list = Object.keys(ins).map(k => keyTitle(k)).join('\n• ');
+      if (!confirm(`Replace your saved instructions with the file's wording for:\n• ${list}\n\nYou can see and reset ` +
+        'them in Instructions.')) return;
+      state.defaults = Object.assign({}, ins);
+      say((await saveDefaults()) ? 'The file\'s instructions are now your defaults.' : 'This browser would not save them.');
+    });
+    const m = $('hist-msg');
+    m.append(document.createTextNode(' The file also has saved instructions. '), b);
+  }
 }
 
+const DRAWER_BEHIND = ['.bar', '#ask-view', '#run-view', '#how-view'];
 function openHistory() {
   document.body.classList.add('history-open');
   $('open-history').setAttribute('aria-expanded', 'true');
+  // While the drawer covers the page, the page behind it cannot take focus.
+  DRAWER_BEHIND.forEach(q => document.querySelector(q).setAttribute('inert', ''));
   $('hist-close').focus();
 }
 function closeHistory() {
   if (!document.body.classList.contains('history-open')) return;
   document.body.classList.remove('history-open');
+  DRAWER_BEHIND.forEach(q => document.querySelector(q).removeAttribute('inert'));
   $('open-history').setAttribute('aria-expanded', 'false');
+  if (document.activeElement === document.body || $('history').contains(document.activeElement)) $('open-history').focus();
 }
 
 /* ---------------------------------------------------------- diagnostics --- */
@@ -1191,10 +1268,14 @@ function wireHistory() {
   });
   $('private').addEventListener('change', () => setPrivate($('private').checked));
   $('save-private').addEventListener('click', async () => {
-    if (!state.conv) return;
-    delete state.conv.private;
+    const conv = state.conv;
+    if (!conv) return;
+    delete conv.private;
+    delete conv.unsaved;
+    await persist(conv);
+    // The private mark and its Save button stay until the conversation is really stored.
+    if (conv.unsaved) conv.private = true;
     paintPrivate();
-    await persist(state.conv);
     renderHistory();
   });
   $('hist-export').addEventListener('click', exportAll);
@@ -1265,7 +1346,11 @@ function init() {
   wireModes();
   fillAskPicker();
   wireHistory();
-  initHistory();
+  state.historyReady = initHistory().catch(() => {});
+  // Closing the page mid-answer, or before an answer is saved, would lose it: ask first.
+  addEventListener('beforeunload', e => {
+    if (state.busy || savesPending > 0) { e.preventDefault(); e.returnValue = ''; }
+  });
   $('synth-ask').addEventListener('change', () => rememberSynth($('synth-ask').value));
 
   $('run').addEventListener('click', start);
@@ -1308,6 +1393,8 @@ function init() {
   });
   $('restart').addEventListener('click', () => {
     if (state.controller) state.controller.abort();
+    // A private question does not wait on the ask page to be asked again, and saved.
+    if (state.conv && state.conv.private && $('question').value.trim() === state.conv.question) $('question').value = '';
     // An edit for the next step belonged to the conversation being left; it does not follow
     // into a new one. Saved defaults do.
     state.pending = {};
