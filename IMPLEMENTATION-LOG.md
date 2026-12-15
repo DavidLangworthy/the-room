@@ -388,3 +388,18 @@ someone made by hand. Import is for moving your own history between your own bro
 - Persistent storage is also asked for after an import (F12). The install tip says the
   installed app starts empty: export, import, connect again (F13).
 - F7 (retry trusting an imported prompt) is closed by release 3's frame recheck.
+
+## After release: the connect dialog, made a clear choice (David's request)
+"Clarify the connect to open router flow. Call the button Connect to OpenRouter or something.
+Make the choice between logging in or adding a key clear. Converse does not need the 'you
+choose each step' words."
+- The dialog is titled "Connect to OpenRouter" and offers two numbered ways, with "or" between
+  them: **1 Sign in to OpenRouter** (marked easiest; spending limit and a "Connect to
+  OpenRouter" button, focused on opening) and **2 Paste a key you already have** (the key box
+  and a quieter "Use this key" button). "Stay connected on this device" sits below both, since
+  it applies to either. A status line at the top says whether this browser is connected.
+- The header button reads "Connect", then "Connected". "Forget key" became "Disconnect", shown
+  only when there is a key. "Use this key" with an empty box asks for a key instead of quietly
+  forgetting the current one. Messages that asked to "add your key" now say "Connect to
+  OpenRouter first".
+- The Converse mode button has no sub-label; Directed keeps "4 rounds".

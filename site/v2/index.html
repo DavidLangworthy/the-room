@@ -55,7 +55,7 @@
       <button class="linkish" id="open-how" type="button">How it works</button>
       <button class="linkish" id="open-privacy" type="button">Where your data goes</button>
       <button class="btn-quiet sm" id="open-key" type="button">
-        <span class="key-dot" id="key-dot"></span><span id="key-btn-label">Add key</span>
+        <span class="key-dot" id="key-dot"></span><span id="key-btn-label">Connect</span>
       </button>
     </div>
   </div>
@@ -78,7 +78,7 @@
     <div class="controls">
       <div class="seg" role="radiogroup" aria-label="How the conversation runs">
         <button class="seg-b" type="button" role="radio" data-mode="converse" aria-checked="true">
-          Converse<em>you choose each step</em></button>
+          Converse</button>
         <button class="seg-b" type="button" role="radio" data-mode="directed" aria-checked="false">
           Directed<em>4 rounds</em></button>
       </div>
@@ -265,32 +265,47 @@
 </section>
 
 <!-- ============================ DIALOGS ============================ -->
-<dialog id="key-dialog">
+<dialog id="key-dialog" aria-labelledby="key-title">
   <form method="dialog" class="dlg">
-    <h3>Your OpenRouter key</h3>
-    <p class="dlg-note">One OpenRouter key reaches all five vendors, and OpenRouter bills you directly.
-      The easiest way: connect your OpenRouter account, and it makes a key for this page.</p>
-    <div class="connect">
-      <button class="btn-solid" id="connect-or" type="button">Connect with OpenRouter</button>
-      <label class="connect-limit">Spending limit $<input id="connect-limit" type="number" min="1"
-        max="999999" step="1" value="10" inputmode="numeric"></label>
-    </div>
-    <p class="dlg-note quiet">You sign in at openrouter.ai, where you can change the limit, and come
-      straight back here with a new key. Only <code>openrouter.ai</code> is involved.</p>
-    <p class="dlg-note">Or paste a key you already have, from
-      <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">openrouter.ai/keys</a>.
-      Either way it is sent only to <code>openrouter.ai</code>, in the <code>Authorization</code>
-      header, by this tab.</p>
-    <label class="sr-only" for="key">OpenRouter API key</label>
-    <input id="key" type="password" placeholder="sk-or-v1-…" autocomplete="off" spellcheck="false" autofocus>
+    <h3 id="key-title">Connect to OpenRouter</h3>
+    <p class="dlg-note">The room reaches all five models through OpenRouter, which bills you
+      directly. There are two ways to connect; you only need one.</p>
+    <p class="key-state" id="key-state" role="status"></p>
+
+    <section class="way" aria-labelledby="way-signin">
+      <h4 id="way-signin"><span class="way-n">1</span>Sign in to OpenRouter
+        <span class="way-tag">easiest</span></h4>
+      <p class="dlg-note">You sign in at openrouter.ai, approve a key for this page, and come
+        straight back here. No copying and pasting.</p>
+      <div class="connect">
+        <label class="connect-limit">Spending limit $<input id="connect-limit" type="number" min="1"
+          max="999999" step="1" value="10" inputmode="numeric"></label>
+        <button class="btn-solid" id="connect-or" type="button" autofocus>Connect to OpenRouter</button>
+      </div>
+    </section>
+
+    <div class="way-or" aria-hidden="true"><span>or</span></div>
+
+    <section class="way" aria-labelledby="way-key">
+      <h4 id="way-key"><span class="way-n">2</span>Paste a key you already have</h4>
+      <p class="dlg-note">Make one at
+        <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">openrouter.ai/keys</a>
+        and paste it here.</p>
+      <div class="key-row">
+        <label class="sr-only" for="key">OpenRouter API key</label>
+        <input id="key" type="password" placeholder="sk-or-v1-…" autocomplete="off" spellcheck="false">
+        <button value="save" class="btn-quiet" id="save-key" type="submit">Use this key</button>
+      </div>
+    </section>
+
     <label class="check"><input type="checkbox" id="remember">
       <span>Stay connected on this device (the key is kept in this browser)</span></label>
-    <p class="dlg-note quiet" id="key-state"></p>
+    <p class="dlg-note quiet">Either way, the key is sent only to <code>openrouter.ai</code>, in the
+      <code>Authorization</code> header, by this tab.</p>
     <menu>
-      <button value="clear" class="btn-quiet" id="clear-key" type="button">Forget key</button>
+      <button value="clear" class="btn-quiet" id="clear-key" type="button">Disconnect</button>
       <span class="spacer"></span>
-      <button value="cancel" class="btn-quiet" type="submit">Cancel</button>
-      <button value="save" class="btn-solid" id="save-key" type="submit">Save</button>
+      <button value="cancel" class="btn-quiet" type="submit">Close</button>
     </menu>
   </form>
 </dialog>
