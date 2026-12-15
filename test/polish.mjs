@@ -104,6 +104,26 @@ await test('The estimate counts what web search adds to every prompt, learned fr
   check(r.usd > 2 * 20000 * 1e-6 && r.usd < 2 * 23000 * 1e-6, `estimate ${r.usd} ignores the search overhead`);
 });
 
+await test('A correction an earlier attempt showed arriving stays received after a retry fails (F3)', async () => {
+  let n = 0;
+  globalThis.fetch = async (url, opts) => {
+    const body = JSON.parse(opts.body); n++;
+    if (body.messages.at(-1).content === 'The total is 43.') {
+      if (n === 3) return new Response('data: {"choices":[{"delta":{"content":"Starting"}}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n', { status: 200 });
+      return new Response('{"error":{"message":"busy"}}', { status: 503 });
+    }
+    return new Response(`data: {"choices":[{"delta":{"content":"${body.model} ok"}}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n`, { status: 200 });
+  };
+  const conv = E.newConversation({ question: 'Q', team: ['opus', 'sol'], date: 'd' });
+  await E.runStep(conv, { kind: 'ask' }, { key: 'k' });
+  const st = await E.runStep(conv, { kind: 'reply', seat: 'opus', parent: conv.steps[0].turns[0].id, text: 'The total is 43.' }, { key: 'k' });
+  check(E.received(st), 'setup: a streamed start counts as received');
+  await E.retryTurn(conv, 1, st.turns[0].id, { key: 'k' });           // the retry fails with no text
+  check(!st.turns[0].ok && E.received(st), 'a failed retry erased the evidence the correction arrived');
+  const back = H.sanitizeConversation(JSON.parse(JSON.stringify(conv)), E);
+  check(E.received(back.steps[1]), 'the evidence did not survive reopening');
+});
+
 console.log(results.join('\n'));
 console.log(failures ? `\n${failures} FAILED` : '\nAll release 4 engine tests passed.');
 process.exit(failures ? 1 : 0);

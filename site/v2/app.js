@@ -30,6 +30,7 @@ const state = {
   private: false,       // the Private switch: new conversations are not saved (D11)
   historyReady: null,   // settles once the saved settings (Private above all) are loaded
   nav: 0,               // bumped by every change of conversation, so a late read cannot win
+  retained: null,       // { step, text }: a note or message kept in the box after nobody answered
 };
 
 const NOTES = {
@@ -221,14 +222,39 @@ async function retry(step, turn) {
   paintNext(); setKeepable();
   try {
     const h = hooks();
-    h.onTurn = () => drawAll(state.conv);   // the failed answer gives way to the new attempt
+    h.onTurn = () => resetTurn(step, turn);   // only this answer gives way to the new attempt
     await E.retryTurn(state.conv, k, turn.id, h);
+    // The note or message kept for this step has now gone out: it leaves the box, unless
+    // the user has changed it since.
+    if (turn.ok && state.retained && state.retained.step === step.id && $('say').value.trim() === state.retained.text) {
+      $('say').value = '';
+      state.retained = null;
+    }
   } catch (e) {
     notice(`<b>That answer could not be tried again.</b> ${E.esc(e.message)}`);
   } finally {
-    drawAll(state.conv);
+    estimateKey = '';
     finishWork(step.stopped);
   }
+}
+
+/** Put one answer back to "arriving", leaving the rest of the page (drafts, notices) alone. */
+function resetTurn(step, turn) {
+  const t = turnEls.get(turn.id);
+  if (!t) return;
+  if (step.kind === 'synth') {
+    const host = stepEls.get(step.id);
+    host.root.classList.add('live');
+    host.synthBody.textContent = '';
+    host.root.querySelectorAll(':scope > .conf, :scope > .notice').forEach(n => n.remove());
+    return;
+  }
+  t.root.className = `turn live seat-${turn.seat}${step.kind === 'reply' ? ' in-thread' : ''}`;
+  t.body.textContent = '';
+  t.meta.textContent = '';
+  t.acts.textContent = '';
+  const box = stepEls.get(step.id);
+  if (box && box.root) box.root.querySelectorAll(':scope > .notice').forEach(n => n.remove());
 }
 
 function notice(html, parent) {
@@ -325,27 +351,49 @@ function paintNext() {
  *  only when the conversation or the wording changes, not on every keystroke. */
 let estimateKey = '', estimateCache = {};
 const money = v => (v < 0.01 ? 'under $0.01' : '$' + v.toFixed(2));
+let estimateTimer = 0;
 function paintEstimates(ch) {
   const conv = state.conv;
   if (!conv || state.busy) return;
-  const done = conv.steps.reduce((n, st) => n + st.turns.filter(t => !t.pending).length, 0);
+  // The same inputs the steps would send: the wording, and what is in the box as a note or a
+  // follow-up. Worked out a moment after typing stops, not on every keystroke.
+  const say = $('say').value.trim();
   const seat = $('synth-seat').value;
-  const ins = Object.assign(nextDefaults(), state.pending);
-  const key = [conv.id, conv.steps.length, done, seat, ch.review, ch.revise, ch.synth, JSON.stringify(ins)].join('|');
-  if (key !== estimateKey) {
+  const ins = Object.assign(nextDefaults(), (state.pendingFor || 'ask') === conv.id ? state.pending : {});
+  const turns = conv.steps.flatMap(st => st.turns);
+  const key = [conv.id, conv.steps.length, turns.filter(t => !t.pending).length, turns.filter(t => t.ok).length,
+    turns.reduce((n, t) => n + (t.attempts || []).length, 0), seat, ch.review, ch.revise, ch.synth, ch.closing,
+    say, JSON.stringify(ins)].join('|');
+  if (key === estimateKey) return showEstimates();
+  clearTimeout(estimateTimer);
+  estimateTimer = setTimeout(() => {
+    if (state.busy || state.conv !== conv) return;
     estimateKey = key;
+    const note = say ? { userNote: say } : {};
     const est = spec => { try { return E.estimate(conv, Object.assign({ instructions: ins }, spec)); } catch (_) { return null; } };
     estimateCache = {
-      'do-review': ch.review ? est({ kind: 'review' }) : null,
-      'do-revise': ch.revise ? est({ kind: 'revise' }) : null,
-      'do-synth': ch.synth && seat ? est({ kind: 'synth', seat }) : null,
+      'do-review': ch.review ? est(Object.assign({ kind: 'review' }, note)) : null,
+      'do-revise': ch.revise ? est(Object.assign({ kind: 'revise' }, note)) : null,
+      'do-synth': ch.synth && seat ? est(Object.assign({ kind: 'synth', seat }, note)) : null,
+      'do-room': say ? est({ kind: 'room', text: say }) : null,
+      'do-exchange': ch.closing ? est(Object.assign({ kind: 'review', instruction: 'exchange', revealedOnly: true }, note)) : null,
     };
-  }
+    showEstimates();
+  }, say ? 300 : 0);
+}
+const priceText = e => (e && e.priced ? `${e.usd < 0.01 ? 'under $0.01' : 'about ' + money(e.usd)}${e.priced < e.models ? ' or more' : ''}` : '');
+function showEstimates() {
   for (const [id, e] of Object.entries(estimateCache)) {
-    const hint = $(id).querySelector('.step-hint');
-    if (!hint.dataset.base) hint.dataset.base = hint.textContent;
-    hint.textContent = hint.dataset.base +
-      (e && e.priced ? ` · ${e.usd < 0.01 ? 'under $0.01' : 'about ' + money(e.usd)}${e.priced < e.models ? ' or more' : ''}` : '');
+    const b = $(id);
+    const hint = b.querySelector('.step-hint');
+    if (hint) {
+      if (!hint.dataset.base) hint.dataset.base = hint.textContent;
+      hint.textContent = hint.dataset.base + (priceText(e) ? ' · ' + priceText(e) : '');
+    } else {
+      // Send to the room and the closing word carry their price in their tooltip and label.
+      if (!b.dataset.base) b.dataset.base = b.textContent;
+      b.textContent = b.dataset.base + (priceText(e) ? ` (${priceText(e)})` : '');
+    }
   }
 }
 
@@ -459,6 +507,7 @@ async function barStep(spec) {
   if (note && spec.kind !== 'room') spec = Object.assign({}, spec, { userNote: note });
   const step = await doStep(spec);
   if (note && answered(step)) { $('say').value = ''; paintNext(); }
+  else if (note && step) state.retained = { step: step.id, text: note };
   return step;
 }
 
@@ -793,6 +842,8 @@ function openInstrEdit() {
       // Edits made inside a conversation belong to it; edits made on the ask page go with
       // the next question, and only with it.
       state.pendingFor = !$('run-view').hidden && state.conv ? state.conv.id : 'ask';
+      estimateKey = '';
+      paintNext();
       paintPending();
       $('instr-dialog').close();
     }));
@@ -887,12 +938,31 @@ const PKCE = 'clock.pkce';
 const b64url = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 async function connectOpenRouter() {
+  // A missing or impossible limit would open sign-in with no cap at all: ask for a real one.
+  const limit = Number($('connect-limit').value);
+  if (!Number.isFinite(limit) || limit < 1 || limit >= 1000000) {
+    $('key-state').textContent = 'Set a spending limit of at least $1 first. You can change it again at OpenRouter.';
+    $('connect-limit').focus();
+    return;
+  }
+  // Signing in leaves this page. Work that exists only in this tab would be lost.
+  const c = state.conv;
+  if (c && (c.private || c.unsaved || !state.historyOk || state.busy) &&
+      !confirm('Signing in leaves this page, and the conversation on it is not saved in this browser. ' +
+        'Leave anyway? (Export keeps a copy.)')) return;
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
   const challenge = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
   const check = b64url(crypto.getRandomValues(new Uint8Array(16)));
-  // The verifier waits in this tab until the user comes back, never in the address.
-  sessionStorage.setItem(PKCE, JSON.stringify({ verifier, state: check, remember: $('remember').checked, at: Date.now() }));
-  location.assign(authUrl(challenge, check, Number($('connect-limit').value)));
+  try {
+    // The verifier waits in this tab until the user comes back, never in the address; the
+    // question being written waits with it, so it is there on return.
+    sessionStorage.setItem(PKCE, JSON.stringify({ verifier, state: check, remember: $('remember').checked,
+      at: Date.now(), draft: $('question').value }));
+  } catch (_) {
+    $('key-state').textContent = 'This browser is blocking the storage sign-in needs for this tab. Paste a key instead.';
+    return;
+  }
+  location.assign(authUrl(challenge, check, limit));
 }
 
 /** The sign-in address, with the parameters OpenRouter documents for it. */
@@ -912,10 +982,11 @@ async function finishConnect() {
   const q = new URLSearchParams(location.search);
   const code = q.get('code');
   if (!code) return;
-  let saved = null;
-  try { saved = JSON.parse(sessionStorage.getItem(PKCE) || 'null'); } catch (_) {}
-  sessionStorage.removeItem(PKCE);
+  // The code leaves the address first, whatever else happens.
   history.replaceState(null, '', location.pathname + location.hash);
+  let saved = null;
+  try { saved = JSON.parse(sessionStorage.getItem(PKCE) || 'null'); sessionStorage.removeItem(PKCE); } catch (_) {}
+  if (saved && typeof saved.draft === 'string' && saved.draft && !$('question').value) $('question').value = saved.draft;
   if (!saved || q.get('state') !== saved.state || Date.now() - saved.at > 10 * 60 * 1000) {
     openKey('That sign-in could not be finished here (it was started in another tab, or took longer ' +
       'than ten minutes). Press Connect with OpenRouter again.');
@@ -931,11 +1002,13 @@ async function finishConnect() {
     if (!res.ok || typeof body.key !== 'string' || !keyOk(body.key)) throw new Error(`HTTP ${res.status}`);
     state.key = body.key;
     state.remembered = !!saved.remember;
+    let kept = true;
     try {
       if (state.remembered) localStorage.setItem(LS_KEY, state.key); else localStorage.removeItem(LS_KEY);
-    } catch (_) {}
+    } catch (_) { kept = false; state.remembered = false; }
     paintKey();
-    openKey(state.remembered ? 'Connected. The key is kept in this browser.' : 'Connected, for this tab only.');
+    openKey(!kept ? 'Connected, for this tab only: this browser would not keep the key.'
+      : state.remembered ? 'Connected. The key is kept in this browser.' : 'Connected, for this tab only.');
   } catch (e) {
     openKey(`OpenRouter did not hand over a key (${e.message}). Press Connect with OpenRouter to try again.`);
   }
@@ -1002,12 +1075,7 @@ function persist(conv) {
   savesPending++;
   saving = saving.then(() => (conv.unsaved ? null : state.store.write(conv))).then(() => {
     if (firstSave) renderHistory();
-    // Ask once for storage the browser will not clear on its own. Chrome and Safari decide
-    // without asking; Firefox asks the user.
-    if (!persist.asked && navigator.storage && navigator.storage.persist) {
-      persist.asked = true;
-      navigator.storage.persisted().then(p => p || navigator.storage.persist()).catch(() => {});
-    }
+    askPersistence();
   }).then(() => { delete conv.saveFailed; }, e => {
     // A copy that another tab has continued or deleted is never written over (that would
     // undo the other tab): saving this copy stops, and the page says why. Any other failure
@@ -1028,6 +1096,14 @@ function persist(conv) {
     }
   }).finally(() => { savesPending--; });
   return saving;
+}
+
+/** Ask once a page for storage the browser will not clear on its own, after something is
+ *  first saved or imported. Chrome and Safari decide without asking; Firefox asks the user. */
+function askPersistence() {
+  if (askPersistence.asked || !navigator.storage || !navigator.storage.persist) return;
+  askPersistence.asked = true;
+  navigator.storage.persisted().then(p => p || navigator.storage.persist()).catch(() => {});
 }
 
 async function renderHistory() {
@@ -1258,6 +1334,7 @@ async function importFile(file) {
     if (kept) bits.push(`${kept} ${kept === 1 ? 'was' : 'were'} already here.`);
     if (got.refused) bits.push(`${got.refused} could not be read and ${got.refused === 1 ? 'was' : 'were'} skipped.`);
     if (failed) bits.push(`${failed} could not be stored (storage may be full).`);
+    if (added) askPersistence();
     say(bits.join(' '));
     renderHistory();
   }
@@ -1552,6 +1629,7 @@ function init() {
     if (!text) { $('say').focus(); return; }
     doStep({ kind: 'room', text, note: NOTES.room }).then(step => {
       if (step && E.received(step)) { $('say').value = ''; paintNext(); }
+      else if (step) state.retained = { step: step.id, text };
     });
   };
   $('do-room').addEventListener('click', sendRoom);

@@ -182,8 +182,10 @@ const askStep = conv => conv.steps.find(s => s.kind === 'ask');
 /** A model received a message if it answered it, began to (some of its answer came back),
  *  or OpenRouter reported processing it (a 200 with usage). Anything less is no evidence it
  *  arrived, and the message is left out of what the models see next. */
-const received = step => step.turns.some(t => t.ok || (t.text || '').trim() ||
+const showedReceipt = t => !!(t.ok || (t.text || '').trim() ||
   (t.meta && t.meta.http === 200 && t.meta.usage && finite(t.meta.usage.total_tokens) > 0));
+// An earlier attempt that showed the message arrived still counts after a retry fails.
+const received = step => step.turns.some(t => showedReceipt(t) || (t.attempts || []).some(a => a.received));
 const okTurns = step => step.turns.filter(t => t.ok);
 
 /** Everything a model could be shown, in record order: each user message, then that
@@ -689,7 +691,9 @@ async function retryTurn(conv, k, turnId, hooks = {}) {
   if (!turn || turn.ok || turn.pending) throw new Error('only a failed answer can be tried again');
   if (k !== conv.steps.length - 1) throw new Error('only the latest step can be tried again');
   const messages = messagesFor(conv, k, turn.seat, turn.frame);
-  (turn.attempts || (turn.attempts = [])).push({ meta: turn.meta });
+  // The failed attempt keeps what it cost and whether it showed the message arrived; its
+  // text, being a failure, is never kept (A7).
+  (turn.attempts || (turn.attempts = [])).push({ meta: turn.meta, received: showedReceipt(turn) });
   Object.assign(turn, { text: '', ok: false, pending: true, meta: null, model: SEAT[turn.seat].model });
   delete step.stopped;
   if (hooks.onTurn) hooks.onTurn(step, turn);

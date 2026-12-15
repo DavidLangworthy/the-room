@@ -355,3 +355,21 @@ above the deletion, so a later edit made elsewhere at a lower revision is not pr
   sent exactly what it was sent the first time and takes the failed answer's place. What the
   failed attempt cost stays on the ledger, and survives save and reopen. Only the latest step,
   because nothing after it can have been built on the gap.
+
+### Cross-vendor review of release 4 (GPT-6.3 Astra, read-only)
+13 findings, all medium or low. Fixed:
+- **Connect** asks for a spending limit of at least $1 before leaving (a missing or invalid one
+  opens sign-in uncapped) (F1); keeps the question being written across the trip, and asks
+  before leaving a conversation that exists only in this tab (F2); takes the code out of the
+  address before anything else, says when this browser blocks the storage it needs, and says
+  when the key could not be kept (F11).
+- **Try again** redraws only the one answer, so drafts and notices stay (F4); an earlier attempt
+  that showed a message arrived still counts after a failed retry, and after reopening (F3); a
+  note or message kept in the box for a failed step leaves it once a retry of that step
+  succeeds (F6); up to 1,000 attempts are kept with their cost (F8).
+- **Estimates** use the same inputs as sending, the note in the box included; they refresh after
+  a retry and after edits, wait for typing to pause, and Send to the room and the closing word
+  have them too (F5, F9, F10).
+- Persistent storage is also asked for after an import (F12). The install tip says the
+  installed app starts empty: export, import, connect again (F13).
+- F7 (retry trusting an imported prompt) is closed by release 3's frame recheck.
