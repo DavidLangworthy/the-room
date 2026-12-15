@@ -201,6 +201,14 @@ await test('A message a model began to answer was received, even if the answer w
   check(joined(stub.calls.at(-1)).includes('FIX-TO-2024'), 'the synthesizer did not read the correction');
 });
 
+await test('A message OpenRouter reports processing (200 with usage) counts as received, even with no text', async () => {
+  const script = c => c.body.messages.at(-1).content === 'BILLED-NO-TEXT' ? { text: '', usage: { prompt_tokens: 900, total_tokens: 900, cost: 0.01 } } : defaultScript(c);
+  const { conv, step } = room(script, ['opus', 'sol']);
+  await step({ kind: 'ask' });
+  const st = await step({ kind: 'room', text: 'BILLED-NO-TEXT' });
+  check(st.turns.every(t => !t.ok) && E.received(st), 'a processed message was treated as never received');
+});
+
 await test('A damaged event in the answer stream makes the answer a failure', async () => {
   const enc = new TextEncoder();
   globalThis.fetch = async () => new Response(new ReadableStream({ start(ctl) {

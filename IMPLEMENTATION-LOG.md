@@ -217,3 +217,19 @@ minor, three of them test gaps). Changes:
   as received, and Directed's Exchange with a recovering model (21 requests, as v1).
 Not changed: saved-default handling is tested in the browser, not by the node suites (they have
 no DOM); the name warning for blind wordings remains a courtesy (F6, as decided).
+
+### Fourth (narrow) pass on release 2
+Astra confirmed A6, A7 and the byte-for-byte Directed match, resolved or accepted 11 of 14, and
+found one leak and two regressions. Fixed:
+- **Edits are tied to where they were made** (`pendingFor`): a conversation, or the ask page
+  for the next question. An edit made for one is never sent in the other, by any route (How it
+  works → Back no longer carries an ask-page edit into an old conversation).
+- **A follow-up a model received empties the box**, so it cannot go out a second time as a note.
+- **Received** also counts OpenRouter reporting it processed the request (a 200 with usage),
+  and the page and download now say what was observed — "no model answered; left out of the
+  conversation" — rather than claiming nothing arrived. The per-model view says when nothing
+  came back and the request may not have reached OpenRouter.
+- The panel says an edit in Directed goes with the first round that uses that wording.
+- Tests: every answer in a first-sight Revise without `{other answers}`; a failed reveal stays
+  blind for the next message; the blind test fills `{absent}`, `{date}` and `{note}` too.
+Release 2 merges after this pass; Astra's four passes are recorded above.
