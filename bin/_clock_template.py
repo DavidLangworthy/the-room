@@ -36,8 +36,8 @@ from datetime import datetime, timezone
 
 API = "https://openrouter.ai/api/v1/chat/completions"
 
-SEATS = {"opus": "anthropic/claude-opus-5.5", "sol": "openai/gpt-6-astra",
-         "gemini": "google/gemini-4-argon", "grok": "x-ai/grok-4.7",
+SEATS = {"opus": "anthropic/claude-fable-5.2", "sol": "openai/gpt-6.3-astra",
+         "gemini": "google/gemini-4-carbon", "grok": "x-ai/grok-4.7",
          "meta": "meta/muse-wonder"}
 LABELS = {"opus": "Claude (Anthropic)", "sol": "GPT (OpenAI)",
           "gemini": "Gemini (Google)", "grok": "Grok (xAI)",
