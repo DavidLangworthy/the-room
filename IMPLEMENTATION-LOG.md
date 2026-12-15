@@ -227,3 +227,31 @@ the obvious cases. The warning is a courtesy, not a guarantee.
   the panel saying where history is kept and that Private keeps one out.
 - **The address.** v2 already redirects the default Azure hostname to roomofmodels.site, so
   history has one home. The `www` name still needs an Azure change (not made: David's call).
+
+## Release 4: install and polish
+
+- **Installable.** `site/v2/manifest.webmanifest` with icons rendered from the Tandem Works mark
+  (192, 512, a maskable 512 and an Apple touch icon), and one added policy line,
+  `manifest-src 'self'`, as the design says. The policy line applies to version 1 too; it
+  allows only a manifest from this site. No service worker (the design makes it optional).
+  The history panel suggests adding the app to the Dock or Home Screen when it runs in a tab,
+  because browsers keep an installed app's storage longer.
+- **Persistent storage** is requested once, after the first conversation is saved.
+- **Connect with OpenRouter** follows OpenRouter's documented PKCE flow, checked against its
+  page on 2026-12-15: `https://openrouter.ai/auth` with `callback_url`, `code_challenge`
+  (S256), `state`, `key_label` and `limit` (prefilled at $10, editable there and here); the
+  code is swapped at `https://openrouter.ai/api/v1/auth/keys`. Both are on openrouter.ai, which
+  the policy already allows. The verifier waits in `sessionStorage` (the docs' own suggestion)
+  and the code is removed from the address at once. The key is kept in this browser when "Stay
+  connected on this device" is ticked, now the default for a new key: that is against
+  OpenRouter's advice and is the trade-off the design accepted and David confirmed ("Yes, keep
+  it"). Tested with a stubbed OpenRouter only — the real sign-in needs David's account, and
+  creating a key is his to do. The challenge matches RFC 7636's own test vector.
+- **Cost estimate on each next step.** Each step button shows "about $x": for each model, the
+  tokens it would be sent, plus its average extra per request beyond the page's own text
+  (OpenRouter's web search adds results to every prompt), plus its average answer, at the price
+  per token it has been charged so far. "or more" when some model has no price history yet.
+- **Try again on one model.** A failed answer in the latest step can be retried alone; it is
+  sent exactly what it was sent the first time and takes the failed answer's place. What the
+  failed attempt cost stays on the ledger, and survives save and reopen. Only the latest step,
+  because nothing after it can have been built on the gap.

@@ -206,6 +206,9 @@ function sanitizeConversation(raw, E) {
         interrupted = true;
       }
       if (turn.ok && !turn.text.trim()) turn.ok = false;
+      if (Array.isArray(t.attempts)) {
+        turn.attempts = t.attempts.slice(0, 20).map(x => ({ meta: sanitizeMeta(x && x.meta) })).filter(x => x.meta);
+      }
       step.turns.push(turn);
     }
     if (interrupted) step.stopped = true;

@@ -70,6 +70,8 @@ function roomNumber(step) {
 }
 
 function drawStep(step) {
+  // A new step: answers in earlier steps can no longer be tried again.
+  document.querySelectorAll('.retry-b').forEach(b => b.remove());
   if (step.kind === 'reply') {
     const host = turnEls.get(step.parent);
     const box = host ? host.thread : $('steps');
@@ -159,6 +161,7 @@ function paintTurn(step, turn) {
     sent.addEventListener('click', () => openInstrView(step.id, turn.id));
     t.acts.appendChild(sent);
   }
+  if (!turn.ok && isLatest(step)) t.acts.appendChild(retryButton(step, turn));
   if (!turn.ok) {
     t.root.classList.add('failed');
     t.body.innerHTML = turn.text.trim() ? E.fmt(turn.text) : '';
@@ -176,6 +179,7 @@ function paintSynth(step, turn) {
     host.synthBody.innerHTML = clean.trim() ? E.fmt(clean) : '';
     host.synthBody.appendChild(el('p', 'turn-status',
       `This synthesis did not finish — ${turn.meta.error || 'no answer'}. What you see above, if anything, is partial.`));
+    if (isLatest(step)) host.synthBody.appendChild(retryButton(step, turn));
     return;
   }
   const { clean, confidence } = E.splitConfidence(turn.text);
@@ -188,6 +192,39 @@ function paintSynth(step, turn) {
     bar.appendChild(fill);
     c.append(el('span', 'conf-label', 'Stated confidence'), bar, el('span', 'conf-num', confidence.toFixed(2)));
     host.root.appendChild(c);
+  }
+}
+
+const isLatest = step => !!state.conv && state.conv.steps[state.conv.steps.length - 1] === step;
+
+/** "Try again" on a failed answer in the latest step: that one model, sent exactly what it
+ *  was sent before. Only the latest step, because nothing after it can rest on the gap. */
+function retryButton(step, turn) {
+  const b = el('button', 'linkish retry-b', 'Try again');
+  b.type = 'button';
+  b.disabled = state.busy;
+  b.setAttribute('aria-label', `Try ${E.SEAT[turn.seat].short} again`);
+  b.addEventListener('click', () => retry(step, turn));
+  return b;
+}
+
+async function retry(step, turn) {
+  if (state.busy || !state.conv) return;
+  if (!state.key) { openKey('Add your key, then press Try again.'); return; }
+  const k = state.conv.steps.indexOf(step);
+  state.busy = true;
+  state.controller = new AbortController();
+  $('stop').disabled = false;
+  paintNext(); setKeepable();
+  try {
+    const h = hooks();
+    h.onTurn = () => drawAll(state.conv);   // the failed answer gives way to the new attempt
+    await E.retryTurn(state.conv, k, turn.id, h);
+  } catch (e) {
+    notice(`<b>That answer could not be tried again.</b> ${E.esc(e.message)}`);
+  } finally {
+    drawAll(state.conv);
+    finishWork(step.stopped);
   }
 }
 
@@ -266,7 +303,36 @@ function paintNext() {
   $('next-label').textContent = state.busy ? 'Working…'
     : ch.highlight ? `Next on the common path: ${names[ch.highlight]}. Or choose anything below.`
     : 'What next? Ask a follow-up, reply to one model, or run any step again.';
-  document.querySelectorAll('.reply-b, .reply-form .btn-solid').forEach(b => { b.disabled = state.busy; });
+  document.querySelectorAll('.reply-b, .reply-form .btn-solid, .retry-b').forEach(b => { b.disabled = state.busy; });
+  paintEstimates(ch);
+}
+
+/** What each step on the bar would cost, from what each model has cost so far. Worked out
+ *  only when the conversation or the wording changes, not on every keystroke. */
+let estimateKey = '', estimateCache = {};
+const money = v => (v < 0.01 ? 'under $0.01' : '$' + v.toFixed(2));
+function paintEstimates(ch) {
+  const conv = state.conv;
+  if (!conv || state.busy) return;
+  const done = conv.steps.reduce((n, st) => n + st.turns.filter(t => !t.pending).length, 0);
+  const seat = $('synth-seat').value;
+  const ins = Object.assign(nextDefaults(), state.pending);
+  const key = [conv.id, conv.steps.length, done, seat, ch.review, ch.revise, ch.synth, JSON.stringify(ins)].join('|');
+  if (key !== estimateKey) {
+    estimateKey = key;
+    const est = spec => { try { return E.estimate(conv, Object.assign({ instructions: ins }, spec)); } catch (_) { return null; } };
+    estimateCache = {
+      'do-review': ch.review ? est({ kind: 'review' }) : null,
+      'do-revise': ch.revise ? est({ kind: 'revise' }) : null,
+      'do-synth': ch.synth && seat ? est({ kind: 'synth', seat }) : null,
+    };
+  }
+  for (const [id, e] of Object.entries(estimateCache)) {
+    const hint = $(id).querySelector('.step-hint');
+    if (!hint.dataset.base) hint.dataset.base = hint.textContent;
+    hint.textContent = hint.dataset.base +
+      (e && e.priced ? ` · ${e.usd < 0.01 ? 'under $0.01' : 'about ' + money(e.usd)}${e.priced < e.models ? ' or more' : ''}` : '');
+  }
 }
 
 /** Fill a synthesizer picker with the seated models; the remembered pick if seated. */
@@ -758,6 +824,69 @@ function openInstrView(stepId, turnId) {
   $('instr-dialog').showModal();
 }
 
+/* ----------------------------------------------------- connect with OpenRouter ----
+ * The sign-in flow OpenRouter documents for pages with no server (OAuth with PKCE). The
+ * user signs in at openrouter.ai, which sends them back here with a one-time code; this
+ * page swaps the code for a key, at openrouter.ai. Nothing else is involved.
+ */
+const PKCE = 'clock.pkce';
+const b64url = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+async function connectOpenRouter() {
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const challenge = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
+  const check = b64url(crypto.getRandomValues(new Uint8Array(16)));
+  // The verifier waits in this tab until the user comes back, never in the address.
+  sessionStorage.setItem(PKCE, JSON.stringify({ verifier, state: check, remember: $('remember').checked, at: Date.now() }));
+  location.assign(authUrl(challenge, check, Number($('connect-limit').value)));
+}
+
+/** The sign-in address, with the parameters OpenRouter documents for it. */
+function authUrl(challenge, check, limit) {
+  const url = new URL('https://openrouter.ai/auth');
+  url.searchParams.set('callback_url', location.origin + '/v2/');
+  url.searchParams.set('code_challenge', challenge);
+  url.searchParams.set('code_challenge_method', 'S256');
+  url.searchParams.set('state', check);
+  url.searchParams.set('key_label', 'Room of Models');
+  if (Number.isFinite(limit) && limit > 0 && limit < 1000000) url.searchParams.set('limit', String(Math.round(limit * 100) / 100));
+  return url.toString();
+}
+
+/** Back from openrouter.ai with ?code=...: swap it for a key, then take it out of the address. */
+async function finishConnect() {
+  const q = new URLSearchParams(location.search);
+  const code = q.get('code');
+  if (!code) return;
+  let saved = null;
+  try { saved = JSON.parse(sessionStorage.getItem(PKCE) || 'null'); } catch (_) {}
+  sessionStorage.removeItem(PKCE);
+  history.replaceState(null, '', location.pathname + location.hash);
+  if (!saved || q.get('state') !== saved.state || Date.now() - saved.at > 10 * 60 * 1000) {
+    openKey('That sign-in could not be finished here (it was started in another tab, or took longer ' +
+      'than ten minutes). Press Connect with OpenRouter again.');
+    return;
+  }
+  try {
+    const res = await fetch('https://openrouter.ai/api/v1/auth/keys', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, code_verifier: saved.verifier, code_challenge_method: 'S256' }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok || typeof body.key !== 'string' || !keyOk(body.key)) throw new Error(`HTTP ${res.status}`);
+    state.key = body.key;
+    state.remembered = !!saved.remember;
+    try {
+      if (state.remembered) localStorage.setItem(LS_KEY, state.key); else localStorage.removeItem(LS_KEY);
+    } catch (_) {}
+    paintKey();
+    openKey(state.remembered ? 'Connected. The key is kept in this browser.' : 'Connected, for this tab only.');
+  } catch (e) {
+    openKey(`OpenRouter did not hand over a key (${e.message}). Press Connect with OpenRouter to try again.`);
+  }
+}
+
 /* -------------------------------------------------------------- history ----
  * Every conversation is saved in this browser as it happens (D1), after each completed
  * answer, unless it was started in private mode (D11). Nothing is ever uploaded: the
@@ -812,6 +941,12 @@ function persist(conv) {
   const firstSave = !conv.rev;
   saving = saving.then(() => state.store.write(conv)).then(() => {
     if (firstSave) renderHistory();
+    // Ask once for storage the browser will not clear on its own. Chrome and Safari decide
+    // without asking; Firefox asks the user.
+    if (!persist.asked && navigator.storage && navigator.storage.persist) {
+      persist.asked = true;
+      navigator.storage.persisted().then(p => p || navigator.storage.persist()).catch(() => {});
+    }
   }).catch(() => {
     if (!persist.warned) {
       persist.warned = true;
@@ -1127,7 +1262,9 @@ const KEY_BAD = 'That key has a character a key cannot contain (a space, or "…
 function openKey(msg) {
   $('key-dialog').returnValue = '';          // a previous Save must not count for this opening
   $('key').value = state.key;
-  $('remember').checked = state.remembered;
+  // Staying connected is the default for a new key (the design's "stay connected on this
+  // device" choice); an existing key keeps whatever was chosen for it.
+  $('remember').checked = state.key ? state.remembered : true;
   keyState();
   if (msg) $('key-state').textContent = msg;
   $('key-dialog').showModal();
@@ -1254,6 +1391,11 @@ function init() {
   fillAskPicker();
   wireHistory();
   initHistory();
+  $('connect-or').addEventListener('click', connectOpenRouter);
+  finishConnect();
+  // An installed app keeps its storage longer, so suggest it when the page runs in a tab.
+  if (!matchMedia('(display-mode: standalone)').matches && !navigator.standalone) $('hist-install').hidden = false;
+  $('synth-seat').addEventListener('change', () => paintNext());
   $('synth-ask').addEventListener('change', () => rememberSynth($('synth-ask').value));
 
   $('run').addEventListener('click', start);
