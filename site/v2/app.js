@@ -989,7 +989,7 @@ async function finishConnect() {
   if (saved && typeof saved.draft === 'string' && saved.draft && !$('question').value) $('question').value = saved.draft;
   if (!saved || q.get('state') !== saved.state || Date.now() - saved.at > 10 * 60 * 1000) {
     openKey('That sign-in could not be finished here (it was started in another tab, or took longer ' +
-      'than ten minutes). Press Connect with OpenRouter again.');
+      'than ten minutes). Press Connect to OpenRouter again.');
     return;
   }
   try {
@@ -1010,7 +1010,7 @@ async function finishConnect() {
     openKey(!kept ? 'Connected, for this tab only: this browser would not keep the key.'
       : state.remembered ? 'Connected. The key is kept in this browser.' : 'Connected, for this tab only.');
   } catch (e) {
-    openKey(`OpenRouter did not hand over a key (${e.message}). Press Connect with OpenRouter to try again.`);
+    openKey(`OpenRouter did not hand over a key (${e.message}). Press Connect to OpenRouter to try again.`);
   }
 }
 
@@ -1471,8 +1471,11 @@ function openKey(msg) {
   $('remember').checked = state.key ? state.remembered : true;
   keyState();
   if (msg) $('key-state').textContent = msg;
-  $('clear-key').hidden = !state.key;           // Disconnect only when there is something to forget
+  // Disconnect whenever there is something to forget, a stored key that cannot be used included.
+  $('clear-key').hidden = !state.key && !state.badStoredKey;
   $('key-dialog').showModal();
+  // Once connected, the next thing to do is close; until then, it is to connect.
+  if (state.key) $('key-close').focus();
 }
 function loadPrefs() {
   try {
@@ -1608,6 +1611,10 @@ function init() {
     if (state.busy || savesPending > 0) { e.preventDefault(); e.returnValue = ''; }
   });
   $('connect-or').addEventListener('click', connectOpenRouter);
+  // Enter in the spending limit means "connect", never the paste option below it.
+  $('connect-limit').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); connectOpenRouter(); }
+  });
   finishConnect();
   // An installed app keeps its storage longer, so suggest it when the page runs in a tab.
   if (!matchMedia('(display-mode: standalone)').matches && !navigator.standalone) $('hist-install').hidden = false;

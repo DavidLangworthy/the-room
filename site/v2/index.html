@@ -265,7 +265,7 @@
 </section>
 
 <!-- ============================ DIALOGS ============================ -->
-<dialog id="key-dialog" aria-labelledby="key-title">
+<dialog id="key-dialog" aria-labelledby="key-title" aria-describedby="key-state">
   <form method="dialog" class="dlg">
     <h3 id="key-title">Connect to OpenRouter</h3>
     <p class="dlg-note">The room reaches all five models through OpenRouter, which bills you
@@ -305,7 +305,7 @@
     <menu>
       <button value="clear" class="btn-quiet" id="clear-key" type="button">Disconnect</button>
       <span class="spacer"></span>
-      <button value="cancel" class="btn-quiet" type="submit">Close</button>
+      <button value="cancel" class="btn-quiet" id="key-close" type="submit">Close</button>
     </menu>
   </form>
 </dialog>

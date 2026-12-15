@@ -403,3 +403,8 @@ choose each step' words."
   forgetting the current one. Messages that asked to "add your key" now say "Connect to
   OpenRouter first".
 - The Converse mode button has no sub-label; Directed keeps "4 rounds".
+- Astra's short review (4 findings) — fixed: Enter in the spending limit starts sign-in instead of
+  submitting the paste option (which could replace or remove a saved key); Disconnect also shows
+  for a stored key that cannot be used, so it can be removed; the dialog is described by its
+  status line and, once connected, opens with Close focused; two error messages named the old
+  button.
