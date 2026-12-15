@@ -207,4 +207,13 @@ body.history-open .hist-scrim{display:block;position:fixed;inset:0;z-index:19;
   .history,.hist-scrim,.private-badge{display:none!important}
   body{padding-left:0!important}
 }
+
+/* ------------------------------------------------------- connect, try again ---- */
+.connect{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin:0 0 6px}
+.connect-limit{font-size:13px;color:var(--ink-2);display:inline-flex;align-items:center;gap:4px}
+.connect-limit input{width:5.5em;font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--rule);
+  border-radius:8px;background:var(--paper);color:var(--ink)}
+.retry-b{font-size:12.5px;color:var(--ink);text-decoration:underline;text-decoration-color:var(--grok);
+  text-underline-offset:3px;margin-top:8px}
+.retry-b:disabled{opacity:.4;cursor:default}
 .said.unreceived{opacity:.7;border-style:dashed}

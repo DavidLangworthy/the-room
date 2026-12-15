@@ -343,3 +343,48 @@ the same rules to that record as to a live one — it re-plans what every model 
 adds a model's words or name the record does not attribute to it, and never treats a turn as an
 answer without the live page's evidence. It cannot verify who really wrote a passage in a file
 someone made by hand. Import is for moving your own history between your own browsers (D7).
+## Release 4: install and polish
+
+- **Installable.** `site/v2/manifest.webmanifest` with icons rendered from the Tandem Works mark
+  (192, 512, a maskable 512 and an Apple touch icon), and one added policy line,
+  `manifest-src 'self'`, as the design says. The policy line applies to version 1 too; it
+  allows only a manifest from this site. No service worker (the design makes it optional).
+  The history panel suggests adding the app to the Dock or Home Screen when it runs in a tab,
+  because browsers keep an installed app's storage longer.
+- **Persistent storage** is requested once, after the first conversation is saved.
+- **Connect with OpenRouter** follows OpenRouter's documented PKCE flow, checked against its
+  page on 2026-12-15: `https://openrouter.ai/auth` with `callback_url`, `code_challenge`
+  (S256), `state`, `key_label` and `limit` (prefilled at $10, editable there and here); the
+  code is swapped at `https://openrouter.ai/api/v1/auth/keys`. Both are on openrouter.ai, which
+  the policy already allows. The verifier waits in `sessionStorage` (the docs' own suggestion)
+  and the code is removed from the address at once. The key is kept in this browser when "Stay
+  connected on this device" is ticked, now the default for a new key: that is against
+  OpenRouter's advice and is the trade-off the design accepted and David confirmed ("Yes, keep
+  it"). Tested with a stubbed OpenRouter only — the real sign-in needs David's account, and
+  creating a key is his to do. The challenge matches RFC 7636's own test vector.
+- **Cost estimate on each next step.** Each step button shows "about $x": for each model, the
+  tokens it would be sent, plus its average extra per request beyond the page's own text
+  (OpenRouter's web search adds results to every prompt), plus its average answer, at the price
+  per token it has been charged so far. "or more" when some model has no price history yet.
+- **Try again on one model.** A failed answer in the latest step can be retried alone; it is
+  sent exactly what it was sent the first time and takes the failed answer's place. What the
+  failed attempt cost stays on the ledger, and survives save and reopen. Only the latest step,
+  because nothing after it can have been built on the gap.
+
+### Cross-vendor review of release 4 (GPT-6.3 Astra, read-only)
+13 findings, all medium or low. Fixed:
+- **Connect** asks for a spending limit of at least $1 before leaving (a missing or invalid one
+  opens sign-in uncapped) (F1); keeps the question being written across the trip, and asks
+  before leaving a conversation that exists only in this tab (F2); takes the code out of the
+  address before anything else, says when this browser blocks the storage it needs, and says
+  when the key could not be kept (F11).
+- **Try again** redraws only the one answer, so drafts and notices stay (F4); an earlier attempt
+  that showed a message arrived still counts after a failed retry, and after reopening (F3); a
+  note or message kept in the box for a failed step leaves it once a retry of that step
+  succeeds (F6); up to 1,000 attempts are kept with their cost (F8).
+- **Estimates** use the same inputs as sending, the note in the box included; they refresh after
+  a retry and after edits, wait for typing to pause, and Send to the room and the closing word
+  have them too (F5, F9, F10).
+- Persistent storage is also asked for after an import (F12). The install tip says the
+  installed app starts empty: export, import, connect again (F13).
+- F7 (retry trusting an imported prompt) is closed by release 3's frame recheck.

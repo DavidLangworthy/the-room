@@ -1,0 +1,16 @@
+{
+  "id": "/v2/",
+  "name": "Room of Models",
+  "short_name": "Room of Models",
+  "description": "One question, several frontier AI models from different companies. They answer blind, then argue when you say so. Runs in your browser.",
+  "start_url": "/v2/",
+  "scope": "/v2/",
+  "display": "standalone",
+  "background_color": "#EFF1EC",
+  "theme_color": "#EFF1EC",
+  "icons": [
+    { "src": "/v2/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/v2/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/v2/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

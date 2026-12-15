@@ -311,7 +311,8 @@ function sanitizeConversation(raw, E, info = {}) {
         interrupted = true;
       }
       if (Array.isArray(t.attempts)) {
-        turn.attempts = t.attempts.slice(0, 20).map(x => ({ meta: sanitizeMeta(x && x.meta) })).filter(x => x.meta);
+        turn.attempts = t.attempts.slice(0, 1000).map(x => ({ meta: sanitizeMeta(x && x.meta), received: !!(x && x.received === true) }))
+          .filter(x => x.meta);
       }
       step.turns.push(turn);
     }

@@ -182,8 +182,10 @@ const askStep = conv => conv.steps.find(s => s.kind === 'ask');
 /** A model received a message if it answered it, began to (some of its answer came back),
  *  or OpenRouter reported processing it (a 200 with usage). Anything less is no evidence it
  *  arrived, and the message is left out of what the models see next. */
-const received = step => step.turns.some(t => t.ok || (t.text || '').trim() ||
+const showedReceipt = t => !!(t.ok || (t.text || '').trim() ||
   (t.meta && t.meta.http === 200 && t.meta.usage && finite(t.meta.usage.total_tokens) > 0));
+// An earlier attempt that showed the message arrived still counts after a retry fails.
+const received = step => step.turns.some(t => showedReceipt(t) || (t.attempts || []).some(a => a.received));
 const okTurns = step => step.turns.filter(t => t.ok);
 
 /** Everything a model could be shown, in record order: each user message, then that
@@ -678,6 +680,74 @@ async function runStep(conv, spec, hooks = {}) {
   return step;
 }
 
+/* ------------------------------------------------------------ try again ---- */
+
+/** Try one failed answer again, alone. Only in the latest step: nothing after it can have
+ *  been built on the gap, so the model is sent exactly what it was sent the first time, and
+ *  the answer takes the failed one's place. What the failed attempt cost stays on the ledger. */
+async function retryTurn(conv, k, turnId, hooks = {}) {
+  const step = conv.steps[k];
+  const turn = step && step.turns.find(t => t.id === turnId);
+  if (!turn || turn.ok || turn.pending) throw new Error('only a failed answer can be tried again');
+  if (k !== conv.steps.length - 1) throw new Error('only the latest step can be tried again');
+  const messages = messagesFor(conv, k, turn.seat, turn.frame);
+  // The failed attempt keeps what it cost and whether it showed the message arrived; its
+  // text, being a failure, is never kept (A7).
+  (turn.attempts || (turn.attempts = [])).push({ meta: turn.meta, received: showedReceipt(turn) });
+  Object.assign(turn, { text: '', ok: false, pending: true, meta: null, model: SEAT[turn.seat].model });
+  delete step.stopped;
+  if (hooks.onTurn) hooks.onTurn(step, turn);
+  const { text, meta } = await streamOne(turn.model, messages, chunk => {
+    turn.text += chunk;
+    if (hooks.onDelta) hooks.onDelta(step, turn, chunk);
+  }, hooks.signal, hooks.key);
+  turn.text = text;
+  turn.meta = meta;
+  turn.ok = meta.ok;
+  delete turn.pending;
+  if (hooks.signal && hooks.signal.aborted) step.stopped = true;
+  if (hooks.onTurnDone) hooks.onTurnDone(step, turn);
+  return turn;
+}
+
+/* ------------------------------------------------------------- estimates ----
+ * What the next step will cost, worked out from what the conversation has cost so far. For
+ * each model: the tokens it would be sent, plus what each of its requests has cost beyond the
+ * page's own text (web search results are added to the prompt by OpenRouter), plus its
+ * average answer, at the price per token it has been charged so far. An estimate, and
+ * labelled as one: it can only be as good as the turns it learns from. */
+function estimate(conv, spec) {
+  const rates = {};
+  conv.steps.forEach((st, k) => {
+    for (const t of st.turns) {
+      for (const meta of [t.meta].concat((t.attempts || []).map(a => a.meta))) {
+        const u = meta && meta.usage;
+        if (!u || !finite(u.cost) || !finite(u.total_tokens) || !u.total_tokens) continue;
+        const r = rates[t.seat] || (rates[t.seat] = { cost: 0, tokens: 0, out: 0, outN: 0, extra: 0, extraN: 0 });
+        r.cost += u.cost; r.tokens += u.total_tokens;
+        if (finite(u.completion_tokens)) { r.out += u.completion_tokens; r.outN++; }
+        if (finite(u.prompt_tokens) && t.frame) {
+          const chars = messagesFor(conv, k, t.seat, t.frame).reduce((n, m) => n + m.content.length, 0);
+          r.extra += Math.max(0, u.prompt_tokens - chars / 4); r.extraN++;
+        }
+      }
+    }
+  });
+  const c = structuredClone(conv);
+  const { step, sends } = planStep(c, spec);
+  c.steps.push(step);
+  let usd = 0, priced = 0;
+  for (const s of sends) {
+    const r = rates[s.seat];
+    if (!r) continue;
+    const chars = messagesFor(c, c.steps.length - 1, s.seat, s.frame).reduce((n, m) => n + m.content.length, 0);
+    const tokens = chars / 4 + (r.extraN ? r.extra / r.extraN : 0) + (r.outN ? r.out / r.outN : 600);
+    usd += tokens * (r.cost / r.tokens);
+    priced++;
+  }
+  return { usd, models: sends.length, priced };
+}
+
 /* -------------------------------------------------------------- choices ---- */
 
 /** Seats with at least one successful answer outside the syntheses. */
@@ -768,16 +838,19 @@ async function runDirected(conv, hooks, synthSeat, onNotice = () => {}, instruct
 function ledger(conv) {
   const per = {}, tot = { turns: 0, tokens: 0, cost: 0, cites: 0 };
   for (const st of conv.steps) for (const t of st.turns) {
-    if (!t.meta) continue;
     const p = per[t.seat] || (per[t.seat] = { tokens: 0, cost: 0, cites: 0, turns: 0 });
-    const u = t.meta.usage || {};
-    // Usage comes from response metadata: count it only when it is a real number.
-    const tokens = finite(u.total_tokens), cost = finite(u.cost);
-    const cites = Array.isArray(t.meta.citations) ? t.meta.citations.length : 0;
     if (t.ok) { p.turns++; tot.turns++; }
-    p.tokens += tokens; tot.tokens += tokens;
-    p.cost += cost;     tot.cost += cost;
-    p.cites += cites;   tot.cites += cites;
+    // A turn tried again keeps what its failed attempts cost: OpenRouter billed them.
+    for (const meta of [t.meta].concat((t.attempts || []).map(a => a.meta))) {
+      if (!meta) continue;
+      const u = meta.usage || {};
+      // Usage comes from response metadata: count it only when it is a real number.
+      const tokens = finite(u.total_tokens), cost = finite(u.cost);
+      const cites = meta === t.meta && Array.isArray(meta.citations) ? meta.citations.length : 0;
+      p.tokens += tokens; tot.tokens += tokens;
+      p.cost += cost;     tot.cost += cost;
+      p.cites += cites;   tot.cites += cites;
+    }
   }
   return { per, tot };
 }
@@ -948,7 +1021,7 @@ const Engine = {
   expand, templateFor, editedKeys, sentTo, placeholdersOf, missingPlaceholders, ALWAYS_SENT,
   newConversation, itemsBefore, seenBy, revealedBefore, unreadFor,
   planStep, contentFor, messagesFor, synthesisContent, roomRoster, streamOne, finish,
-  runStep, runDirected, received, choices, synthesizerFor, answeredSeats, ledger, splitConfidence,
+  runStep, runDirected, received, retryTurn, estimate, choices, synthesizerFor, answeredSeats, ledger, splitConfidence,
   esc, safeUrl, fmt, num, metaLine, synthByLine, transcriptHtml,
 };
 if (typeof module === 'object' && module.exports) module.exports = Engine;
