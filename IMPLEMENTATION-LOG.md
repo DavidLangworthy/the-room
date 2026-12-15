@@ -503,3 +503,13 @@ really depends on how much the user asks for. Also I like Claude as the default 
   conversation, so a retry elsewhere cannot clear a fresh draft.
 - Not changed: the How it works diagram (site/how-it-works.svg, shared with v1) still shows
   GPT writing the Directed synthesis. David asked that the diagram be left alone for now.
+
+## No closing word on the bar (PR #23)
+
+David: "Drop the closing word and deploy this still under the v2 flag." Then, on seeing that
+the closing word shares its wording with Directed's Exchange round: "Are you changing the
+directed flow? Don't do that yet." So only the bar's button went: engine.js, Directed's four
+rounds, the 'exchange' wording and the Instructions editor (which still labels that wording
+"Closing word") are unchanged, and Directed still matches v1 byte for byte. Conversations
+that already hold a closing-word step still show it when reopened. No Astra pass: it removes
+one button and touches nothing it reads or sends.

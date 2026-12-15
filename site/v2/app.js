@@ -396,9 +396,6 @@ function paintNext() {
   set('do-review', ch.review, 'review');
   set('do-revise', ch.revise, 'revise');
   set('do-synth', ch.synth, 'synth');
-  $('do-exchange').disabled = state.busy || !ch.closing;
-  $('do-exchange').parentElement.hidden = !ch.closing;
-  $('do-exchange').closest('.next-more').hidden = !ch.closing && !ch.synth;
   $('do-room').disabled = state.busy || !$('say').value.trim();
   if ($('say').value.trim()) openSay(true);
   $('do-send').disabled = state.busy;
@@ -445,7 +442,6 @@ function paintEstimates(ch) {
       'do-synth': ch.synth && seat ? est(Object.assign({ kind: 'synth', seat }, note)) : null,
       'do-room': say ? est({ kind: 'room', text: say }) : null,
       'do-send': say ? est({ kind: 'room', text: say }) : null,
-      'do-exchange': ch.closing ? est(Object.assign({ kind: 'review', instruction: 'exchange', revealedOnly: true }, note)) : null,
     };
     showEstimates();
   }, say ? 300 : 0);
@@ -458,7 +454,6 @@ const STEP_SAYS = {
   'do-synth': 'One model combines everything into a single answer.',
   'do-send': 'Ask every model a follow-up question, or tell them something.',
   'do-room': 'Ask every model this.',
-  'do-exchange': 'Each model answers what was put to it by name, and says the one thing to keep.',
 };
 /** The cost is a rough guess from what each model has cost so far: how long the answers
  *  run decides the real figure, so it stays in the tooltip, never on the button. */
@@ -1818,8 +1813,6 @@ function init() {
   $('question').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') start(); });
 
   $('do-review').addEventListener('click', () => barStep({ kind: 'review', note: reviewNote() }));
-  $('do-exchange').addEventListener('click', () =>
-    barStep({ kind: 'review', instruction: 'exchange', revealedOnly: true, name: 'Closing word', note: reviewNote('exchange') }));
   $('do-revise').addEventListener('click', () => barStep({ kind: 'revise', note: NOTES.revise }));
   $('do-synth').addEventListener('click', () => barStep({ kind: 'synth', seat: $('synth-seat').value }));
   $('open-instr').addEventListener('click', openInstrEdit);
