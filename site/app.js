@@ -26,7 +26,7 @@ const SEATS = [
   { id: 'meta',     model: 'meta/muse-wonder',           short: 'Muse',   vendor: 'Meta',      label: 'Muse (Meta)' },
 ];
 const SEAT = Object.fromEntries(SEATS.map(s => [s.id, s]));
-const SYNTHESIZER = 'sol';   // deliberately not the model that wrote this page
+const SYNTHESIZER = 'sol';
 
 const STAGES = [
   { key: 'independent', name: 'Independent', verb: 'Asking the room',
@@ -422,7 +422,7 @@ async function runSynthesis(question) {
   const who = SEAT[state.team.includes(SYNTHESIZER) ? SYNTHESIZER : state.team[0]];
   $('synth-box').hidden = false;
   $('synth-by').textContent = who.id === SYNTHESIZER
-    ? `Synthesized by ${who.label} — deliberately not the model that wrote this page. The role is a flag, not a fixture.`
+    ? `Synthesized by ${who.label}.`
     : `Synthesized by ${who.label}, standing in because ${SEAT[SYNTHESIZER].short} is not seated.`;
   const body = $('synth-body');
   body.textContent = '';
