@@ -392,6 +392,7 @@ function paintNext() {
     const b = $(id);
     b.disabled = state.busy || !on;
     b.classList.toggle('on', !state.busy && ch.highlight === key);
+    b.parentElement.classList.toggle('on', !state.busy && ch.highlight === key);
   };
   set('do-review', ch.review, 'review');
   set('do-revise', ch.revise, 'revise');
@@ -804,6 +805,58 @@ function paintPending() {
 
 const keyTitle = k => (KEY_INFO[k] ? KEY_INFO[k][0] + (KEY_INFO[k][1] ? ' — ' + KEY_INFO[k][1] : '') : k);
 
+/** One wording, editable: its label and status, the text, what is filled in, any warning,
+ *  and Reset. Reset is one click (C6): the original wording is back at once, for the next
+ *  step and as the default. `problem` is where a failure to keep that is reported. */
+function instrItem(key, problem) {
+  const item = el('div', 'instr-item');
+  const id = 'instr-' + key.replace(/[^a-z]+/g, '-');
+  const label = el('label', 'instr-label');
+  label.htmlFor = id;
+  label.append(el('b', null, KEY_INFO[key][0]), document.createTextNode(KEY_INFO[key][1] ? ' — ' + KEY_INFO[key][1] : ''));
+  const status = el('span', 'instr-status');
+  const ta = el('textarea');
+  ta.id = id;
+  ta.value = state.pending[key] ?? state.defaults[key] ?? E.BUILTIN[key];
+  // Tall enough to read the whole wording without scrolling, within reason.
+  const lines = ta.value.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 88)), 0);
+  ta.rows = Math.min(15, Math.max(4, lines));
+  const holders = E.placeholdersOf(E.BUILTIN[key]);
+  const hint = el('p', 'instr-hint', holders.length ? 'Filled in for you: ' + holders.map(h => `{${h}}`).join(', ') : '');
+  hint.id = id + '-hint';
+  const warn = el('p', 'instr-warn');
+  warn.id = id + '-warn';
+  warn.setAttribute('aria-live', 'polite');
+  ta.setAttribute('aria-describedby', `${hint.id} ${warn.id}`);
+  const reset = el('button', 'linkish', 'Reset to original');
+  reset.type = 'button';
+  reset.setAttribute('aria-label', `Reset ${keyTitle(key)} to the original wording`);
+  const paint = () => {
+    const v = ta.value;
+    status.textContent = v === E.BUILTIN[key] ? 'built-in'
+      : key in state.pending && v === state.pending[key] ? 'edited for the next step'
+      : key in state.defaults && v === state.defaults[key] ? 'your default' : 'changed, not yet applied';
+    warn.textContent = wordingWarning(key, v);
+    reset.hidden = v === E.BUILTIN[key] && !(key in state.defaults) && !(key in state.pending);
+  };
+  reset.addEventListener('click', () => {
+    delete state.pending[key];
+    delete state.defaults[key];
+    saveDefaults().then(ok => { problem.textContent = ok ? '' : 'This browser is not keeping your defaults.'; });
+    paintPending();
+    ta.value = E.BUILTIN[key];
+    paint();
+    estimateKey = '';
+    if (state.conv) paintNext();
+  });
+  ta.addEventListener('input', paint);
+  const top = el('div', 'instr-top');
+  top.append(label, status);
+  item.append(top, ta, hint, warn, reset);
+  paint();
+  return { item, ta };
+}
+
 /** Edit the wording before a step is sent (C4, C5, C6). */
 function openInstrEdit() {
   const body = $('instr-body');
@@ -833,51 +886,10 @@ function openInstrEdit() {
         'the models will read.'));
     }
     for (const key of keys) {
-      const item = el('div', 'instr-item');
-      const id = 'instr-' + key.replace(/[^a-z]+/g, '-');
-      const label = el('label', 'instr-label');
-      label.htmlFor = id;
-      label.append(el('b', null, KEY_INFO[key][0]), document.createTextNode(KEY_INFO[key][1] ? ' — ' + KEY_INFO[key][1] : ''));
-      const status = el('span', 'instr-status');
-      const ta = el('textarea');
-      ta.id = id;
-      ta.rows = key === 'blind' || key === 'room' || key === 'synthesis' ? 7 : 4;
-      ta.value = state.pending[key] ?? state.defaults[key] ?? E.BUILTIN[key];
-      shownAt[key] = ta.value;
-      const holders = E.placeholdersOf(E.BUILTIN[key]);
-      const hint = el('p', 'instr-hint', holders.length ? 'Filled in for you: ' + holders.map(h => `{${h}}`).join(', ') : '');
-      hint.id = id + '-hint';
-      const warn = el('p', 'instr-warn');
-      warn.id = id + '-warn';
-      warn.setAttribute('aria-live', 'polite');
-      ta.setAttribute('aria-describedby', `${hint.id} ${warn.id}`);
-      const reset = el('button', 'linkish', 'Reset to original');
-      reset.type = 'button';
-      reset.setAttribute('aria-label', `Reset ${keyTitle(key)} to the original wording`);
-      const paint = () => {
-        const v = ta.value;
-        status.textContent = v === E.BUILTIN[key] ? 'built-in'
-          : key in state.pending && v === state.pending[key] ? 'edited for the next step'
-          : key in state.defaults && v === state.defaults[key] ? 'your default' : 'changed, not yet applied';
-        warn.textContent = wordingWarning(key, v);
-        reset.hidden = v === E.BUILTIN[key] && !(key in state.defaults) && !(key in state.pending);
-      };
-      // Reset is one click (C6): the original wording is back, for the next step and as the default.
-      reset.addEventListener('click', () => {
-        delete state.pending[key];
-        delete state.defaults[key];
-        saveDefaults().then(ok => { problem.textContent = ok ? '' : 'This browser is not keeping your defaults.'; });
-        paintPending();
-        ta.value = E.BUILTIN[key];
-        paint();
-      });
-      ta.addEventListener('input', paint);
-      const top = el('div', 'instr-top');
-      top.append(label, status);
-      item.append(top, ta, hint, warn, reset);
+      const { item, ta } = instrItem(key, problem);
       det.appendChild(item);
       areas[key] = ta;
-      paint();
+      shownAt[key] = ta.value;
     }
     body.appendChild(det);
   }
@@ -929,6 +941,100 @@ function openInstrEdit() {
     }));
   body.appendChild(menu);
   $('instr-dialog').showModal();
+}
+
+/* The pencil beside a step on the bar: what that step tells the models, and a way to change
+ * it. Only that step's wordings; everything else is under All instructions. */
+const STEP_KEYS = {
+  review: ['critique', 'reconsider'],
+  revise: ['revise', 'revise, first sight', 'revise, nothing new'],
+  synth: ['synthesis'],
+};
+const STEP_TITLE = { review: 'Cross review', revise: 'Revise', synth: 'Synthesize' };
+const STEP_GETS = {
+  review: 'Each model gets this with the answers it has not read yet.',
+  revise: 'Each model gets this with what the others have said since it last looked.',
+  synth: 'The model that writes the synthesis gets this, with the whole conversation.',
+};
+
+/** The wordings this step would use if taken now, else the one it uses most. */
+function wordingsNow(kind) {
+  const keys = STEP_KEYS[kind];
+  let now = [];
+  if (state.conv) {
+    const spec = kind === 'synth' ? { kind, seat: $('synth-seat').value || state.conv.team[0] } : { kind };
+    try { now = E.promptsFor(state.conv, spec).filter(k => keys.includes(k)); } catch (_) { now = []; }
+  }
+  if (now.length) return keys.filter(k => now.includes(k));
+  const met = !!state.conv && state.conv.steps.some(s => s.kind === 'review' || s.kind === 'revise');
+  return [kind === 'review' ? (met ? 'reconsider' : 'critique') : kind === 'revise' ? (met ? 'revise' : 'revise, first sight') : 'synthesis'];
+}
+
+function openStepInstr(kind) {
+  const title = STEP_TITLE[kind];
+  const main = wordingsNow(kind);
+  const rest = STEP_KEYS[kind].filter(k => !main.includes(k));
+  const body = $('instr-body');
+  body.textContent = '';
+  const h = el('h3', null, `${title}: what the models are told`);
+  h.id = 'instr-title';
+  body.append(h, el('p', 'dlg-note', `${STEP_GETS[kind]} Words in braces, like ` +
+    `${kind === 'synth' ? '{conversation}' : '{other answers}'}, are filled in for you. What you save here is used ` +
+    `for every ${title} from now on, in this conversation and the next.`));
+  const problem = el('p', 'instr-warn');
+  problem.setAttribute('role', 'alert');
+  const areas = {};
+  const shownAt = {};
+  const add = (host, key) => {
+    const { item, ta } = instrItem(key, problem);
+    host.appendChild(item);
+    areas[key] = ta;
+    shownAt[key] = ta.value;
+  };
+  for (const key of main) add(body, key);
+  if (rest.length) {
+    const det = el('details', 'instr-group');
+    const changed = rest.filter(k => k in state.pending || k in state.defaults).length;
+    det.open = changed > 0;
+    det.appendChild(el('summary', null, `${rest.length === 1 ? 'Another version' : 'Other versions'}, for other moments` +
+      (changed ? ` (${changed} changed)` : '')));
+    for (const key of rest) add(det, key);
+    body.appendChild(det);
+  }
+  body.appendChild(problem);
+  const menu = el('menu');
+  const btn = (text, cls, fn) => { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', fn); return b; };
+  const cancel = btn('Cancel', 'btn-quiet', () => $('instr-dialog').close());
+  menu.append(
+    btn('All instructions…', 'btn-quiet', () => { $('instr-dialog').close(); openInstrEdit(); }),
+    el('span', 'spacer'),
+    cancel,
+    btn('Save', 'btn-solid', async () => {
+      let touched = false;
+      for (const [k, ta] of Object.entries(areas)) {
+        if (ta.value === shownAt[k] && !(k in state.pending)) continue;
+        touched = true;
+        if (ta.value === E.BUILTIN[k]) delete state.defaults[k]; else state.defaults[k] = ta.value;
+        delete state.pending[k];
+      }
+      paintPending();
+      estimateKey = '';
+      if (state.conv) paintNext();
+      // Used from now on either way; if this browser will not keep it, it lasts until the tab closes.
+      if (touched && !(await saveDefaults())) {
+        problem.textContent = 'Saved for now. This browser is not keeping settings (a private window, or storage ' +
+          'is full or blocked), so it lasts until you close this tab.';
+        for (const k of Object.keys(areas)) shownAt[k] = areas[k].value;
+        cancel.textContent = 'Close';
+        return;
+      }
+      $('instr-dialog').close();
+    }));
+  body.appendChild(menu);
+  $('instr-dialog').showModal();
+  // Start at the top of the wording, not at its end.
+  const first = body.querySelector('textarea');
+  if (first) { first.focus({ preventScroll: true }); first.setSelectionRange(0, 0); first.scrollTop = 0; }
 }
 
 /** A long block of text in its own scroll area, reachable from the keyboard. */
@@ -1816,6 +1922,7 @@ function init() {
   $('do-revise').addEventListener('click', () => barStep({ kind: 'revise', note: NOTES.revise }));
   $('do-synth').addEventListener('click', () => barStep({ kind: 'synth', seat: $('synth-seat').value }));
   $('open-instr').addEventListener('click', openInstrEdit);
+  document.querySelectorAll('.step-say').forEach(b => b.addEventListener('click', () => openStepInstr(b.dataset.step)));
   $('open-instr-ask').addEventListener('click', openInstrEdit);
   $('discard-pending').addEventListener('click', () => { state.pending = {}; paintPending(); });
   $('discard-pending-ask').addEventListener('click', () => { state.pending = {}; paintPending(); });

@@ -172,6 +172,51 @@ await test('Claude writes the synthesis unless the user picks another seated mod
   check(E.synthByLine('opus') === 'Synthesized by Claude (Anthropic).' && !/deliberately/.test(E.synthByLine('sol')), 'byline');
 });
 
+await test('Revise asks each model for a new, complete answer, not a reply to the others', async () => {
+  const { stub, conv, step } = room(defaultScript, ['opus', 'sol', 'gemini']);
+  await step({ kind: 'ask' });
+  let n = stub.calls.length;
+  await step({ kind: 'revise' });                       // first sight of the others
+  const first = stub.calls.slice(n).map(c => c.body.messages.at(-1).content);
+  check(first.length === 3 && first.every(m => m.startsWith('Something you were not told') &&
+    /not a reply to the others/.test(m) && /complete answer for the person who asked/.test(m) &&
+    /without addressing them/.test(m) && /What changed:/.test(m)), 'first-sight revise does not ask for a rewrite');
+  check(conv.steps[1].turns.every(t => t.frame.prompt === 'revise, first sight'), 'wrong wording on first sight');
+  await step({ kind: 'room', text: 'And costs?' });
+  n = stub.calls.length;
+  await step({ kind: 'revise' });                       // has seen the room, something new to read
+  const later = stub.calls.slice(n).map(c => c.body.messages.at(-1).content);
+  check(later.every(m => m.startsWith('Here is what the others have said') && /not a reply to the others/.test(m)), 'later revise');
+  for (const k of ['revise', 'revise, first sight', 'revise, nothing new']) {
+    check(E.BUILTIN[k].endsWith(E.BUILTIN['revise, nothing new']), `${k} does not end with the rewrite instruction`);
+  }
+});
+
+await test('A step sent with the earlier built-in Revise wording is not marked as edited', async () => {
+  const old = 'Rewrite your answer to the original question in light of what the others said. Keep what ' +
+    'held up, fix what did not, and say what you changed.';
+  check(E.editedKeys({ sent: { 'revise, nothing new': old } }).length === 0, 'the old nothing-new wording is marked edited');
+  check(E.editedKeys({ sent: { revise: 'Here is what the others have said since you last heard from them:\n\n{other answers}\n\n' + old } }).length === 0, 'the old revise wording is marked edited');
+  check(E.editedKeys({ sent: { revise: E.BUILTIN.revise } }).length === 0, 'the new wording is marked edited');
+  check(E.editedKeys({ sent: { revise: 'Mine. {other answers}' } }).join() === 'revise', 'an edit is not marked');
+  check(E.editedKeys({ sent: { critique: old } }).join() === 'critique', 'a former Revise wording excuses another key');
+});
+
+await test('The pencil shows the wording a step would use now, and looking changes nothing', async () => {
+  const { conv, step } = room(defaultScript, ['opus', 'sol']);
+  await step({ kind: 'ask' });
+  const before = JSON.stringify(conv);
+  check(E.promptsFor(conv, { kind: 'revise' }).join() === 'revise, first sight', 'revise after ask');
+  check(E.promptsFor(conv, { kind: 'review' }).join() === 'critique', 'review after ask');
+  check(E.promptsFor(conv, { kind: 'synth', seat: 'opus' }).join() === 'synthesis', 'synth');
+  check(JSON.stringify(conv) === before, 'looking changed the conversation');
+  await step({ kind: 'review' });
+  check(E.promptsFor(conv, { kind: 'revise' }).join() === 'revise', 'revise after review');
+  await step({ kind: 'revise' });
+  check(E.promptsFor(conv, { kind: 'revise' }).join() === 'revise', 'revise after revise: the others revised too');
+  check(E.promptsFor(conv, { kind: 'review' }).join() === 'reconsider', 'review after review');
+});
+
 console.log(results.join('\n'));
 console.log(failures ? `\n${failures} FAILED` : '\nAll release 4 engine tests passed.');
 process.exit(failures ? 1 : 0);

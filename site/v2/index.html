@@ -132,12 +132,27 @@
       <div class="key-left" id="key-left" hidden></div>
       <p class="pending" id="pending" hidden>Your edited instructions go with the next step you take.
         <button class="linkish" id="discard-pending" type="button">Discard them</button></p>
-      <!-- Four plain choices. What each does, and a rough guess at its cost, are in its tooltip. -->
+      <!-- Four plain choices. What each does, and a rough guess at its cost, are in its tooltip.
+           The pencil beside a step shows what that step tells the models, and changes it. -->
       <div class="next-row">
-        <button class="step-b" id="do-review" type="button">Cross review</button>
-        <button class="step-b" id="do-revise" type="button">Revise</button>
-        <button class="step-b" id="do-synth" type="button">Synthesize</button>
-        <button class="step-b" id="do-send" type="button" aria-expanded="false" aria-controls="say-box">Send</button>
+        <div class="step-cell has-say">
+          <button class="step-b" id="do-review" type="button">Cross review</button>
+          <button class="step-say" type="button" data-step="review" aria-label="What Cross review tells the models: see or change it"
+            title="What Cross review tells the models: see or change it"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="M11.1 2.4a1.5 1.5 0 0 1 2.2 2.2l-7.6 7.6-3 .9.9-3zM9.8 3.7l2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
+        <div class="step-cell has-say">
+          <button class="step-b" id="do-revise" type="button">Revise</button>
+          <button class="step-say" type="button" data-step="revise" aria-label="What Revise tells the models: see or change it"
+            title="What Revise tells the models: see or change it"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="M11.1 2.4a1.5 1.5 0 0 1 2.2 2.2l-7.6 7.6-3 .9.9-3zM9.8 3.7l2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
+        <div class="step-cell has-say">
+          <button class="step-b" id="do-synth" type="button">Synthesize</button>
+          <button class="step-say" type="button" data-step="synth" aria-label="What Synthesize tells the models: see or change it"
+            title="What Synthesize tells the models: see or change it"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="M11.1 2.4a1.5 1.5 0 0 1 2.2 2.2l-7.6 7.6-3 .9.9-3zM9.8 3.7l2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
+        <div class="step-cell">
+          <button class="step-b" id="do-send" type="button" aria-expanded="false" aria-controls="say-box">Send</button>
+        </div>
       </div>
       <div class="say-box" id="say-box" hidden>
         <div class="say">
@@ -179,7 +194,8 @@
       companies, and each answers alone. From there you choose each step: a cross review, where
       each reads the others and responds; a revise, where each rewrites its own answer; a
       follow-up to everyone; a reply to one model; and a synthesis, where the model you pick builds
-      the strongest combined answer. Directed runs today's four rounds in one go — the diagram
+      the strongest combined answer. The pencil beside a step shows what it tells the models,
+      and lets you change it. Directed runs today's four rounds in one go — the diagram
       below shows that run. Every arc is one API call, made from this browser tab.</p>
 
     <figure class="flow">

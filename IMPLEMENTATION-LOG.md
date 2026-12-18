@@ -513,3 +513,37 @@ rounds, the 'exchange' wording and the Instructions editor (which still labels t
 "Closing word") are unchanged, and Directed still matches v1 byte for byte. Conversations
 that already hold a closing-word step still show it when reopened. No Astra pass: it removes
 one button and touches nothing it reads or sends.
+
+## No claim about who wrote the page (PR #24, v1)
+
+David: "it's not correct that the summary is not written by the model that created the page.
+Just get rid of that." The current site (v1) still said so in the synthesis byline and in How
+it works. Both sentences removed; copy only, nothing a model is sent changes. Merged and
+deployed straight away, since v1 is what everyone sees.
+
+## Revise rewrites, and a pencil on each step (PR #25)
+
+David: "The revise prompt seems off. The models are responding to feedback, not rewriting
+their answer. The user should be able to modify this. It should be hidden under some glyph."
+
+- Why it read as a reply: the standing instructions every model has once it has seen the
+  room say "talk like a person in a good conversation" and "address the others directly by
+  name". Revise then said "rewrite your answer … in light of what the others said … and say
+  what you changed", which a model reasonably took as a turn in the conversation. Those
+  standing instructions are v1's and Directed uses them, so they stay; Revise now says
+  plainly that this time is different: a new, complete answer written for the person who
+  asked, one that stands on its own, not addressed to the others and not a list of changes,
+  then one short closing paragraph beginning "What changed:". All three Revise wordings
+  (first sight, the usual one, nothing new) end with the same instruction.
+- Older conversations recorded the old built-in wording. engine.js keeps the replaced
+  wordings (FORMER), so those steps are not marked "edited instructions" when reopened.
+- The pencil: Cross review, Revise and Synthesize each have one. It opens just that step's
+  wording, with the version the step would use right now on top (worked out on a copy of the
+  conversation: Revise says one thing to a model seeing the others for the first time and
+  another to one that has) and the other versions folded underneath. Save keeps it as the
+  user's default for every later step of that kind, here and in new conversations; Reset to
+  original is one click; All instructions… opens the full panel. If the browser will not keep
+  settings, Save still applies it until the tab closes, and says so. Send has no pencil: what
+  it sends is the user's own words.
+- Not changed: Directed, its wordings, the standing instructions, the per-step Instructions
+  link on finished steps (it shows exactly what each model was sent), and the diagram.
