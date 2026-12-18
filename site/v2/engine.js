@@ -44,6 +44,17 @@ const DEFAULT_SYNTHESIZER = 'opus';  // Claude, David's choice (release 5); v1 k
  * v1 functions. Only "revise", "revise, first sight", and the labels for a message
  * sent after the room is revealed are new.
  */
+/** What Revise asks for, after whatever it shows. Not a v1 wording: v1 has no Revise. */
+const REWRITE =
+  'Now write your answer to the original question afresh, from the beginning. This is not a reply ' +
+  'to the others and not a list of changes. Write a complete answer for the person who asked, one ' +
+  'that reads on its own to someone who has seen nothing else in this conversation. Keep what ' +
+  'held up, correct what did not, and take in anything the others raised that belongs in a good ' +
+  'answer, without addressing them or saying who said what. Then, after the answer, add one short ' +
+  'paragraph that begins "What changed:" and says in a sentence or two how this differs from your ' +
+  'previous answer to the question, and why. If you have not answered the question before, leave ' +
+  'that paragraph out.';
+
 const BUILTIN = {
   // Round one is blind, and blind means the model is never told that anyone else is
   // answering, or who. Merely knowing the room changes what a model says.
@@ -91,17 +102,16 @@ concise — a few tight paragraphs at most.`,
     'Here is the last round:\n\n{other answers}\n\nAnswer any question that was put to you by name, ' +
     'and say the one thing you most want the room to take away. Short.',
 
+  // Revise asks for a new answer, not a reply: the standing instructions tell a model to
+  // talk to the others, so this says plainly that this time it writes for the person.
   revise:
-    'Here is what the others have said since you last heard from them:\n\n{other answers}\n\n' +
-    'Rewrite your answer to the original question in light of what the others said. Keep what ' +
-    'held up, fix what did not, and say what you changed.',
+    'Here is what the others have said since you last heard from them:\n\n{other answers}\n\n' + REWRITE,
 
   // A revise can be the step that first shows a model the room, so it carries the reveal.
   'revise, first sight':
     'Something you were not told: {who else was} asked that same question at the same moment, ' +
     'each of them alone and unaware of the rest — as were you. Here is what {it or each of them} ' +
-    'said:\n\n{other answers}\n\nRewrite your answer to the original question in light of what ' +
-    'the others said. Keep what held up, fix what did not, and say what you changed.',
+    'said:\n\n{other answers}\n\n' + REWRITE,
 
   // A message to everyone, or to one model, goes as typed until the room is revealed:
   // a label before then would tell a blind model that there is a room.
@@ -117,9 +127,7 @@ concise — a few tight paragraphs at most.`,
   'restate, blind': 'The question was: {question}\n\n',
 
   // Revise for a model that has already read everything there is: nothing new to show.
-  'revise, nothing new':
-    'Rewrite your answer to the original question in light of what the others said. Keep what ' +
-    'held up, fix what did not, and say what you changed.',
+  'revise, nothing new': REWRITE,
 
   // The user's note for one step, added after that step's instruction (C9).
   note: '\n\nA note from the person who asked the question, for this step only: {note}',
@@ -133,6 +141,22 @@ concise — a few tight paragraphs at most.`,
     'claim was made and nobody checked it, say so rather than passing it on. Prose, no headings. ' +
     'Then, as the very last line and nothing after it, write: CONFIDENCE: <0.0-1.0>',
 };
+
+/** Built-in wordings that have since been replaced, by key. A step recorded with one of
+ *  these was sent the built-in text of its day, so it is not marked as edited. */
+const FORMER = {
+  revise: ['Here is what the others have said since you last heard from them:\n\n{other answers}\n\n' +
+    'Rewrite your answer to the original question in light of what the others said. Keep what ' +
+    'held up, fix what did not, and say what you changed.'],
+  'revise, first sight': ['Something you were not told: {who else was} asked that same question at the same moment, ' +
+    'each of them alone and unaware of the rest — as were you. Here is what {it or each of them} ' +
+    'said:\n\n{other answers}\n\nRewrite your answer to the original question in light of what ' +
+    'the others said. Keep what held up, fix what did not, and say what you changed.'],
+  'revise, nothing new': ['Rewrite your answer to the original question in light of what the others said. Keep what ' +
+    'held up, fix what did not, and say what you changed.'],
+};
+/** True if `text` is, or was, the built-in wording for `key`. */
+const isBuiltin = (key, text) => text === BUILTIN[key] || (FORMER[key] || []).includes(text);
 
 /** Fill a template's {placeholders}. One pass over the template only: text that is
  *  inserted is never scanned again, so a model or a user writing "{question}" inserts
@@ -150,9 +174,14 @@ function templateFor(conv, step, key) {
   return typeof sent === 'string' ? sent : BUILTIN[key];
 }
 
-/** Keys whose wording a step sent differently from the built-in text (C7). */
+/** Keys whose wording a step sent differently from the built-in text (C7). A step records
+ *  which wordings were edited when it is sent (step.edited), so an edit that happens to
+ *  match a retired built-in still counts. A record can add to the marks, never hide one:
+ *  wording that matches no built-in, now or before, is always marked. */
 function editedKeys(step) {
-  return Object.keys((step && step.sent) || {}).filter(k => step.sent[k] !== BUILTIN[k]);
+  const sent = (step && step.sent) || {};
+  const recorded = Array.isArray(step && step.edited) ? step.edited : [];
+  return Object.keys(sent).filter(k => recorded.includes(k) || !isBuiltin(k, sent[k]));
 }
 
 /* ----------------------------------------------------------- the record ---- */
@@ -340,6 +369,7 @@ function planStep(conv, spec) {
   }
   step.sent = {};
   for (const key of keys) step.sent[key] = wording(key);
+  step.edited = [...keys].filter(key => step.sent[key] !== BUILTIN[key]).sort();
   return { step, sends };
 }
 
@@ -791,6 +821,14 @@ function estimate(conv, spec) {
   return { usd, models: sends.length, priced };
 }
 
+/** The step wordings a step would send if taken now, one per moment it covers: Revise
+ *  says one thing to a model seeing the others for the first time and another to one
+ *  that has. Worked out on a copy; the conversation is not touched. */
+function promptsFor(conv, spec) {
+  const { sends } = planStep(structuredClone(conv), spec);
+  return [...new Set(sends.map(s => s.frame.prompt))];
+}
+
 /* -------------------------------------------------------------- choices ---- */
 
 /** Seats with at least one successful answer outside the syntheses. */
@@ -1059,7 +1097,7 @@ function transcriptHtml(conv, css) {
 /* ------------------------------------------------------------- exports ---- */
 const Engine = {
   API, MAX_TOKENS, FORMAT, SEATS, SEAT, DEFAULT_SYNTHESIZER, BUILTIN, STEP_NAMES, DIRECTED,
-  expand, templateFor, editedKeys, sentTo, placeholdersOf, missingPlaceholders, ALWAYS_SENT,
+  expand, templateFor, editedKeys, isBuiltin, promptsFor, sentTo, placeholdersOf, missingPlaceholders, ALWAYS_SENT,
   newConversation, itemsBefore, seenBy, revealedBefore, unreadFor,
   planStep, contentFor, messagesFor, synthesisContent, roomRoster, streamOne, finish,
   runStep, runDirected, received, retryTurn, estimate, budgetProblem, stepBudgetProblem, choices, synthesizerFor, answeredSeats, ledger, splitConfidence,

@@ -513,3 +513,64 @@ rounds, the 'exchange' wording and the Instructions editor (which still labels t
 "Closing word") are unchanged, and Directed still matches v1 byte for byte. Conversations
 that already hold a closing-word step still show it when reopened. No Astra pass: it removes
 one button and touches nothing it reads or sends.
+
+## No claim about who wrote the page (PR #24, v1)
+
+David: "it's not correct that the summary is not written by the model that created the page.
+Just get rid of that." The current site (v1) still said so in the synthesis byline and in How
+it works. Both sentences removed; copy only, nothing a model is sent changes. Merged and
+deployed straight away, since v1 is what everyone sees.
+
+## Revise rewrites, and a pencil on each step (PR #25)
+
+David: "The revise prompt seems off. The models are responding to feedback, not rewriting
+their answer. The user should be able to modify this. It should be hidden under some glyph."
+
+- Why it read as a reply: the standing instructions every model has once it has seen the
+  room say "talk like a person in a good conversation" and "address the others directly by
+  name". Revise then said "rewrite your answer … in light of what the others said … and say
+  what you changed", which a model reasonably took as a turn in the conversation. Those
+  standing instructions are v1's and Directed uses them, so they stay; Revise now says
+  plainly that this time is different: a new, complete answer written for the person who
+  asked, one that stands on its own, not addressed to the others and not a list of changes,
+  then one short closing paragraph beginning "What changed:". All three Revise wordings
+  (first sight, the usual one, nothing new) end with the same instruction.
+- Older conversations recorded the old built-in wording. engine.js keeps the replaced
+  wordings (FORMER), so those steps are not marked "edited instructions" when reopened.
+- The pencil: Cross review, Revise and Synthesize each have one. It opens just that step's
+  wording, with the version the step would use right now on top (worked out on a copy of the
+  conversation: Revise says one thing to a model seeing the others for the first time and
+  another to one that has) and the other versions folded underneath. Save keeps it as the
+  user's default for every later step of that kind, here and in new conversations; Reset to
+  original is one click; All instructions… opens the full panel. If the browser will not keep
+  settings, Save still applies it until the tab closes, and says so. Send has no pencil: what
+  it sends is the user's own words.
+- Not changed: Directed, its wordings, the standing instructions, the per-step Instructions
+  link on finished steps (it shows exactly what each model was sent), and the diagram.
+- Astra's short review (11 findings, hold), all but F11 fixed:
+  - F3: a model that never answered (its Ask failed) was told to say what changed from "your
+    last answer", and the last turn could be a critique. Revise now says "write your answer
+    afresh", compares with "your previous answer to the question", and says to leave the
+    What changed paragraph out if there was none.
+  - F4: an edit identical to a retired built-in wording looked built-in. Each step now
+    records which wordings were edited when it was sent (step.edited, kept on import). The
+    record can only add the mark: wording that matches no built-in, now or before, is
+    always marked, so a file cannot hide an edit.
+  - F1: edits waiting for the next question (made on the ask page) showed in a
+    conversation's pencil and could be saved as defaults. Each panel now shows and changes
+    only the edits made where it is open.
+  - F2: All instructions… now carries what was typed into the full panel, not yet applied.
+  - F5: the pencils wait while a step runs, like the buttons.
+  - F6: saving cannot be pressed twice; anything typed while it saves stays on screen as
+    not yet applied; a slow save no longer closes a panel opened after it.
+  - F7: Reset updates the baseline, so pasting the old wording back and saving saves it.
+  - F8: saving changes only the wordings it touched, read fresh from storage, so another
+    tab's saved wordings survive.
+  - F9: labels wrap rather than run under the pencil; two columns below 680px, one below 360px.
+  - F10: the focus ring on the highlighted step's pencil uses the paper colour.
+  - Not fixed, F11: a saved wording that drops {other answers} but keeps "Here is what it
+    said:" reads oddly, because the answers are added after the instruction. The editor
+    already warns that they will be added after it; this only happens when the user removes
+    the placeholder themselves.
+  - "What changed:" is a label, against the standing instructions' "no section labels"; the
+    step's own instruction asks for it explicitly, so it stays.

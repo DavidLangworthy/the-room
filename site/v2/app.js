@@ -392,6 +392,7 @@ function paintNext() {
     const b = $(id);
     b.disabled = state.busy || !on;
     b.classList.toggle('on', !state.busy && ch.highlight === key);
+    b.parentElement.classList.toggle('on', !state.busy && ch.highlight === key);
   };
   set('do-review', ch.review, 'review');
   set('do-revise', ch.revise, 'revise');
@@ -401,6 +402,7 @@ function paintNext() {
   $('do-send').disabled = state.busy;
   $('say-hint').hidden = !$('say').value.trim() || !(ch.review || ch.revise || ch.synth);
   $('open-instr').disabled = state.busy;
+  document.querySelectorAll('.step-say').forEach(b => { b.disabled = state.busy; });
   paintPending();
   $('say').disabled = state.busy;
   $('synth-seat').disabled = state.busy || !ch.synth;
@@ -794,6 +796,34 @@ async function saveDefaults() {
   catch (_) { return false; }
 }
 
+/** Change some saved defaults (a wording, or null for the built-in text) and leave the rest
+ *  as stored: another tab may have saved its own since this one read them, and a change here
+ *  must not undo it. The change applies in this tab at once; the promise says whether this
+ *  browser kept it. One change at a time, so two quick ones cannot write over each other. */
+let defaultsQueue = Promise.resolve();
+function updateDefaults(changes) {
+  const apply = obj => {
+    for (const [k, v] of Object.entries(changes)) { if (v == null || v === E.BUILTIN[k]) delete obj[k]; else obj[k] = v; }
+    return obj;
+  };
+  apply(state.defaults);
+  const run = async () => {
+    if (!state.historyOk || !state.store) return false;
+    try {
+      const stored = await state.store.getSetting('instructions', null);
+      const merged = {};
+      if (stored && typeof stored === 'object') {
+        for (const [k, v] of Object.entries(stored)) if (KEY_INFO[k] && typeof v === 'string') merged[k] = v;
+      }
+      await state.store.setSetting('instructions', apply(merged));
+      state.defaults = merged;
+      return true;
+    } catch (_) { return false; }
+  };
+  defaultsQueue = defaultsQueue.then(run, run);
+  return defaultsQueue;
+}
+
 function paintPending() {
   const on = !!Object.keys(state.pending).length;
   const where = state.pendingFor || 'ask';
@@ -801,11 +831,80 @@ function paintPending() {
   $('pending-ask').hidden = !on || where !== 'ask';
 }
 
+/** Where an edit for the next step belongs: the conversation on screen, or the ask page. */
+const editScope = () => (!$('run-view').hidden && state.conv ? state.conv.id : 'ask');
+/** The edits waiting for the next step here. Edits made somewhere else are not shown here,
+ *  and nothing done here changes them. */
+const pendingHere = () => ((state.pendingFor || 'ask') === editScope() ? state.pending : {});
+
+/** Each panel in the instructions dialog gets a number, so work that finishes after the
+ *  panel was replaced (a slow save) leaves the new one alone. */
+let panelSeq = 0;
+const newPanel = () => ($('instr-body').dataset.panel = String(++panelSeq));
+const stillShowing = token => $('instr-dialog').open && $('instr-body').dataset.panel === token;
 
 const keyTitle = k => (KEY_INFO[k] ? KEY_INFO[k][0] + (KEY_INFO[k][1] ? ' — ' + KEY_INFO[k][1] : '') : k);
 
-/** Edit the wording before a step is sent (C4, C5, C6). */
-function openInstrEdit() {
+/** One wording, editable: its label and status, the text, what is filled in, any warning,
+ *  and Reset. Reset is one click (C6): the original wording is back at once, for the next
+ *  step and as the default. `problem` is where a failure to keep that is reported; `draft`
+ *  is text typed elsewhere and not yet applied. `base` is the wording in force, which is
+ *  what the text is compared with to tell whether it was changed. */
+function instrItem(key, problem, draft) {
+  const item = el('div', 'instr-item');
+  const id = 'instr-' + key.replace(/[^a-z]+/g, '-');
+  const label = el('label', 'instr-label');
+  label.htmlFor = id;
+  label.append(el('b', null, KEY_INFO[key][0]), document.createTextNode(KEY_INFO[key][1] ? ' — ' + KEY_INFO[key][1] : ''));
+  const status = el('span', 'instr-status');
+  const ta = el('textarea');
+  ta.id = id;
+  const rec = { item, ta, base: pendingHere()[key] ?? state.defaults[key] ?? E.BUILTIN[key] };
+  ta.value = typeof draft === 'string' ? draft : rec.base;
+  // Tall enough to read the whole wording without scrolling, within reason.
+  const lines = ta.value.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 88)), 0);
+  ta.rows = Math.min(15, Math.max(4, lines));
+  const holders = E.placeholdersOf(E.BUILTIN[key]);
+  const hint = el('p', 'instr-hint', holders.length ? 'Filled in for you: ' + holders.map(h => `{${h}}`).join(', ') : '');
+  hint.id = id + '-hint';
+  const warn = el('p', 'instr-warn');
+  warn.id = id + '-warn';
+  warn.setAttribute('aria-live', 'polite');
+  ta.setAttribute('aria-describedby', `${hint.id} ${warn.id}`);
+  const reset = el('button', 'linkish', 'Reset to original');
+  reset.type = 'button';
+  reset.setAttribute('aria-label', `Reset ${keyTitle(key)} to the original wording`);
+  rec.paint = () => {
+    const v = ta.value;
+    const p = pendingHere();
+    status.textContent = v === E.BUILTIN[key] ? 'built-in'
+      : key in p && v === p[key] ? 'edited for the next step'
+      : key in state.defaults && v === state.defaults[key] ? 'your default' : 'changed, not yet applied';
+    warn.textContent = wordingWarning(key, v);
+    reset.hidden = v === E.BUILTIN[key] && !(key in state.defaults) && !(key in p);
+  };
+  reset.addEventListener('click', () => {
+    delete pendingHere()[key];
+    updateDefaults({ [key]: null }).then(ok => { problem.textContent = ok ? '' : 'This browser is not keeping your defaults.'; });
+    paintPending();
+    rec.base = E.BUILTIN[key];
+    ta.value = E.BUILTIN[key];
+    rec.paint();
+    estimateKey = '';
+    if (state.conv) paintNext();
+  });
+  ta.addEventListener('input', rec.paint);
+  const top = el('div', 'instr-top');
+  top.append(label, status);
+  item.append(top, ta, hint, warn, reset);
+  rec.paint();
+  return rec;
+}
+
+/** Edit the wording before a step is sent (C4, C5, C6). `drafts` is text typed in a step's
+ *  own panel and brought here unapplied. */
+function openInstrEdit(drafts = {}) {
+  const token = newPanel();
   const body = $('instr-body');
   body.textContent = '';
   const h = el('h3', null, 'Instructions');
@@ -818,13 +917,13 @@ function openInstrEdit() {
       'like {other answers}, are filled in for you.'));
   const problem = el('p', 'instr-warn');
   problem.setAttribute('role', 'alert');
-  const areas = {};
-  const shownAt = {};
+  const recs = {};
   for (const [title, keys, open] of GROUPS) {
     const det = el('details', 'instr-group');
     // A group holding any wording other than the built-in text opens, and says how many,
     // so no edit or default is ever hidden in a closed group when the panel is saved.
-    const changed = keys.filter(k => k in state.pending || k in state.defaults).length;
+    const P = pendingHere();
+    const changed = keys.filter(k => k in P || k in state.defaults || k in drafts).length;
     det.open = open || changed > 0;
     det.appendChild(el('summary', null, title + (changed ? ` (${changed} changed)` : '')));
     if (title.startsWith('Standing')) {
@@ -833,57 +932,40 @@ function openInstrEdit() {
         'the models will read.'));
     }
     for (const key of keys) {
-      const item = el('div', 'instr-item');
-      const id = 'instr-' + key.replace(/[^a-z]+/g, '-');
-      const label = el('label', 'instr-label');
-      label.htmlFor = id;
-      label.append(el('b', null, KEY_INFO[key][0]), document.createTextNode(KEY_INFO[key][1] ? ' — ' + KEY_INFO[key][1] : ''));
-      const status = el('span', 'instr-status');
-      const ta = el('textarea');
-      ta.id = id;
-      ta.rows = key === 'blind' || key === 'room' || key === 'synthesis' ? 7 : 4;
-      ta.value = state.pending[key] ?? state.defaults[key] ?? E.BUILTIN[key];
-      shownAt[key] = ta.value;
-      const holders = E.placeholdersOf(E.BUILTIN[key]);
-      const hint = el('p', 'instr-hint', holders.length ? 'Filled in for you: ' + holders.map(h => `{${h}}`).join(', ') : '');
-      hint.id = id + '-hint';
-      const warn = el('p', 'instr-warn');
-      warn.id = id + '-warn';
-      warn.setAttribute('aria-live', 'polite');
-      ta.setAttribute('aria-describedby', `${hint.id} ${warn.id}`);
-      const reset = el('button', 'linkish', 'Reset to original');
-      reset.type = 'button';
-      reset.setAttribute('aria-label', `Reset ${keyTitle(key)} to the original wording`);
-      const paint = () => {
-        const v = ta.value;
-        status.textContent = v === E.BUILTIN[key] ? 'built-in'
-          : key in state.pending && v === state.pending[key] ? 'edited for the next step'
-          : key in state.defaults && v === state.defaults[key] ? 'your default' : 'changed, not yet applied';
-        warn.textContent = wordingWarning(key, v);
-        reset.hidden = v === E.BUILTIN[key] && !(key in state.defaults) && !(key in state.pending);
-      };
-      // Reset is one click (C6): the original wording is back, for the next step and as the default.
-      reset.addEventListener('click', () => {
-        delete state.pending[key];
-        delete state.defaults[key];
-        saveDefaults().then(ok => { problem.textContent = ok ? '' : 'This browser is not keeping your defaults.'; });
-        paintPending();
-        ta.value = E.BUILTIN[key];
-        paint();
-      });
-      ta.addEventListener('input', paint);
-      const top = el('div', 'instr-top');
-      top.append(label, status);
-      item.append(top, ta, hint, warn, reset);
-      det.appendChild(item);
-      areas[key] = ta;
-      paint();
+      recs[key] = instrItem(key, problem, drafts[key]);
+      det.appendChild(recs[key].item);
     }
     body.appendChild(det);
   }
   body.appendChild(problem);
   const menu = el('menu');
   const btn = (text, cls, fn) => { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', fn); return b; };
+  const saveBtn = btn('Save as my default', 'btn-quiet', async () => {
+    const P = pendingHere();
+    // Only wordings touched in this panel, or waiting for the next step, become defaults:
+    // a saved default the user did not touch here is never changed by saving another.
+    const changes = {};
+    for (const [k, r] of Object.entries(recs)) if (r.ta.value !== r.base || k in P) changes[k] = r.ta.value;
+    const before = Object.assign({}, state.defaults);
+    saveBtn.disabled = true;
+    const ok = await updateDefaults(changes);
+    saveBtn.disabled = false;
+    // A default the browser would not keep must not look kept: say so, and leave the
+    // edits as they were so nothing typed is lost.
+    if (!ok) {
+      state.defaults = before;
+      if (stillShowing(token)) {
+        problem.textContent = 'This browser would not save your defaults (a private window, or storage ' +
+          'is full or blocked). Use for the next step still works.';
+      }
+      return;
+    }
+    for (const k of Object.keys(recs)) delete P[k];
+    paintPending();
+    estimateKey = '';
+    if (state.conv) paintNext();
+    if (stillShowing(token)) $('instr-dialog').close();
+  });
   menu.append(
     btn('Reset all to original', 'btn-quiet', async () => {
       state.pending = {}; state.defaults = {};
@@ -894,41 +976,126 @@ function openInstrEdit() {
     }),
     el('span', 'spacer'),
     btn('Cancel', 'btn-quiet', () => $('instr-dialog').close()),
-    btn('Save as my default', 'btn-quiet', async () => {
-      const before = Object.assign({}, state.defaults);
-      // Only wordings touched in this panel, or waiting for the next step, become defaults:
-      // a saved default the user did not touch here is never changed by saving another.
-      for (const [k, ta] of Object.entries(areas)) {
-        if (ta.value === shownAt[k] && !(k in state.pending)) continue;
-        if (ta.value === E.BUILTIN[k]) delete state.defaults[k]; else state.defaults[k] = ta.value;
-      }
-      // A default the browser would not keep must not look kept: say so, and leave the
-      // edits as they were so nothing typed is lost.
-      if (!(await saveDefaults())) {
-        state.defaults = before;
-        problem.textContent = 'This browser would not save your defaults (a private window, or storage ' +
-          'is full or blocked). Use for the next step still works.';
-        return;
-      }
-      for (const k of Object.keys(areas)) delete state.pending[k];
-      paintPending();
-      $('instr-dialog').close();
-    }),
+    saveBtn,
     btn('Use for the next step', 'btn-solid', () => {
-      for (const [k, ta] of Object.entries(areas)) {
-        const base = state.defaults[k] ?? E.BUILTIN[k];
-        if (ta.value === base) delete state.pending[k]; else state.pending[k] = ta.value;
-      }
       // Edits made inside a conversation belong to it; edits made on the ask page go with
-      // the next question, and only with it.
-      state.pendingFor = !$('run-view').hidden && state.conv ? state.conv.id : 'ask';
+      // the next question, and only with it. Edits waiting somewhere else are replaced.
+      if ((state.pendingFor || 'ask') !== editScope()) state.pending = {};
+      for (const [k, r] of Object.entries(recs)) {
+        const base = state.defaults[k] ?? E.BUILTIN[k];
+        if (r.ta.value === base) delete state.pending[k]; else state.pending[k] = r.ta.value;
+      }
+      state.pendingFor = editScope();
       estimateKey = '';
       paintNext();
       paintPending();
       $('instr-dialog').close();
     }));
   body.appendChild(menu);
+  if (!$('instr-dialog').open) $('instr-dialog').showModal();
+}
+
+/* The pencil beside a step on the bar: what that step tells the models, and a way to change
+ * it. Only that step's wordings; everything else is under All instructions. */
+const STEP_KEYS = {
+  review: ['critique', 'reconsider'],
+  revise: ['revise', 'revise, first sight', 'revise, nothing new'],
+  synth: ['synthesis'],
+};
+const STEP_TITLE = { review: 'Cross review', revise: 'Revise', synth: 'Synthesize' };
+const STEP_GETS = {
+  review: 'Each model gets this with the answers it has not read yet.',
+  revise: 'Each model gets this with what the others have said since it last looked.',
+  synth: 'The model that writes the synthesis gets this, with the whole conversation.',
+};
+
+/** The wordings this step would use if taken now, else the one it uses most. */
+function wordingsNow(kind) {
+  const keys = STEP_KEYS[kind];
+  let now = [];
+  if (state.conv) {
+    const spec = kind === 'synth' ? { kind, seat: $('synth-seat').value || state.conv.team[0] } : { kind };
+    try { now = E.promptsFor(state.conv, spec).filter(k => keys.includes(k)); } catch (_) { now = []; }
+  }
+  if (now.length) return keys.filter(k => now.includes(k));
+  const met = !!state.conv && state.conv.steps.some(s => s.kind === 'review' || s.kind === 'revise');
+  return [kind === 'review' ? (met ? 'reconsider' : 'critique') : kind === 'revise' ? (met ? 'revise' : 'revise, first sight') : 'synthesis'];
+}
+
+function openStepInstr(kind) {
+  // Which wording comes next depends on what each model has read, which changes while a
+  // step runs: the pencils wait, like the buttons.
+  if (state.busy) return;
+  const token = newPanel();
+  const title = STEP_TITLE[kind];
+  const main = wordingsNow(kind);
+  const rest = STEP_KEYS[kind].filter(k => !main.includes(k));
+  const body = $('instr-body');
+  body.textContent = '';
+  const h = el('h3', null, `${title}: what the models are told`);
+  h.id = 'instr-title';
+  body.append(h, el('p', 'dlg-note', `${STEP_GETS[kind]} Words in braces, like ` +
+    `${kind === 'synth' ? '{conversation}' : '{other answers}'}, are filled in for you. What you save here is used ` +
+    `for every ${title} from now on, in this conversation and the next.`));
+  const problem = el('p', 'instr-warn');
+  problem.setAttribute('role', 'alert');
+  const recs = {};
+  for (const key of main) { recs[key] = instrItem(key, problem); body.appendChild(recs[key].item); }
+  if (rest.length) {
+    const det = el('details', 'instr-group');
+    const P = pendingHere();
+    const changed = rest.filter(k => k in P || k in state.defaults).length;
+    det.open = changed > 0;
+    det.appendChild(el('summary', null, `${rest.length === 1 ? 'Another version' : 'Other versions'}, for other moments` +
+      (changed ? ` (${changed} changed)` : '')));
+    for (const key of rest) { recs[key] = instrItem(key, problem); det.appendChild(recs[key].item); }
+    body.appendChild(det);
+  }
+  body.appendChild(problem);
+  const menu = el('menu');
+  const btn = (text, cls, fn) => { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', fn); return b; };
+  const cancel = btn('Cancel', 'btn-quiet', () => $('instr-dialog').close());
+  const saveBtn = btn('Save', 'btn-solid', async () => {
+    const P = pendingHere();
+    const changes = {};
+    for (const [k, r] of Object.entries(recs)) if (r.ta.value !== r.base || k in P) changes[k] = r.ta.value;
+    if (!Object.keys(changes).length) { $('instr-dialog').close(); return; }
+    for (const k of Object.keys(changes)) delete P[k];
+    paintPending();
+    saveBtn.disabled = true;
+    // Used from now on either way; if this browser will not keep it, it lasts until the tab closes.
+    const ok = await updateDefaults(changes);
+    for (const [k, v] of Object.entries(changes)) recs[k].base = v;
+    estimateKey = '';
+    if (state.conv) paintNext();
+    if (!stillShowing(token)) return;
+    saveBtn.disabled = false;
+    for (const r of Object.values(recs)) r.paint();
+    if (!ok) {
+      problem.textContent = 'Saved for now. This browser is not keeping settings (a private window, or storage ' +
+        'is full or blocked), so it lasts until you close this tab.';
+      cancel.textContent = 'Close';
+      return;
+    }
+    // Anything typed while it was saving stays on screen, marked as not yet applied.
+    if (Object.values(recs).some(r => r.ta.value !== r.base)) return;
+    $('instr-dialog').close();
+  });
+  menu.append(
+    // What was typed here and not yet saved goes along, unapplied.
+    btn('All instructions…', 'btn-quiet', () => {
+      const drafts = {};
+      for (const [k, r] of Object.entries(recs)) if (r.ta.value !== r.base) drafts[k] = r.ta.value;
+      openInstrEdit(drafts);
+    }),
+    el('span', 'spacer'),
+    cancel,
+    saveBtn);
+  body.appendChild(menu);
   $('instr-dialog').showModal();
+  // Start at the top of the wording, not at its end.
+  const first = body.querySelector('textarea');
+  if (first) { first.focus({ preventScroll: true }); first.setSelectionRange(0, 0); first.scrollTop = 0; }
 }
 
 /** A long block of text in its own scroll area, reachable from the keyboard. */
@@ -946,6 +1113,7 @@ function openInstrView(stepId, turnId) {
   const k = state.conv.steps.findIndex(s => s.id === stepId);
   const step = state.conv.steps[k];
   if (!step) return;
+  newPanel();
   const body = $('instr-body');
   body.textContent = '';
   const edited = E.editedKeys(step);
@@ -1816,6 +1984,7 @@ function init() {
   $('do-revise').addEventListener('click', () => barStep({ kind: 'revise', note: NOTES.revise }));
   $('do-synth').addEventListener('click', () => barStep({ kind: 'synth', seat: $('synth-seat').value }));
   $('open-instr').addEventListener('click', openInstrEdit);
+  document.querySelectorAll('.step-say').forEach(b => b.addEventListener('click', () => openStepInstr(b.dataset.step)));
   $('open-instr-ask').addEventListener('click', openInstrEdit);
   $('discard-pending').addEventListener('click', () => { state.pending = {}; paintPending(); });
   $('discard-pending-ask').addEventListener('click', () => { state.pending = {}; paintPending(); });
