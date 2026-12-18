@@ -547,3 +547,30 @@ their answer. The user should be able to modify this. It should be hidden under 
   it sends is the user's own words.
 - Not changed: Directed, its wordings, the standing instructions, the per-step Instructions
   link on finished steps (it shows exactly what each model was sent), and the diagram.
+- Astra's short review (11 findings, hold), all but F11 fixed:
+  - F3: a model that never answered (its Ask failed) was told to say what changed from "your
+    last answer", and the last turn could be a critique. Revise now says "write your answer
+    afresh", compares with "your previous answer to the question", and says to leave the
+    What changed paragraph out if there was none.
+  - F4: an edit identical to a retired built-in wording looked built-in. Each step now
+    records which wordings were edited when it was sent (step.edited, kept on import). The
+    record can only add the mark: wording that matches no built-in, now or before, is
+    always marked, so a file cannot hide an edit.
+  - F1: edits waiting for the next question (made on the ask page) showed in a
+    conversation's pencil and could be saved as defaults. Each panel now shows and changes
+    only the edits made where it is open.
+  - F2: All instructions… now carries what was typed into the full panel, not yet applied.
+  - F5: the pencils wait while a step runs, like the buttons.
+  - F6: saving cannot be pressed twice; anything typed while it saves stays on screen as
+    not yet applied; a slow save no longer closes a panel opened after it.
+  - F7: Reset updates the baseline, so pasting the old wording back and saving saves it.
+  - F8: saving changes only the wordings it touched, read fresh from storage, so another
+    tab's saved wordings survive.
+  - F9: labels wrap rather than run under the pencil; two columns below 680px, one below 360px.
+  - F10: the focus ring on the highlighted step's pencil uses the paper colour.
+  - Not fixed, F11: a saved wording that drops {other answers} but keeps "Here is what it
+    said:" reads oddly, because the answers are added after the instruction. The editor
+    already warns that they will be added after it; this only happens when the user removes
+    the placeholder themselves.
+  - "What changed:" is a label, against the standing instructions' "no section labels"; the
+    step's own instruction asks for it explicitly, so it stays.

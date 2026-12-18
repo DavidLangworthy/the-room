@@ -46,13 +46,14 @@ const DEFAULT_SYNTHESIZER = 'opus';  // Claude, David's choice (release 5); v1 k
  */
 /** What Revise asks for, after whatever it shows. Not a v1 wording: v1 has no Revise. */
 const REWRITE =
-  'Now rewrite your own answer to the original question, from the beginning. This is not a reply ' +
+  'Now write your answer to the original question afresh, from the beginning. This is not a reply ' +
   'to the others and not a list of changes. Write a complete answer for the person who asked, one ' +
   'that reads on its own to someone who has seen nothing else in this conversation. Keep what ' +
   'held up, correct what did not, and take in anything the others raised that belongs in a good ' +
   'answer, without addressing them or saying who said what. Then, after the answer, add one short ' +
-  'paragraph that begins "What changed:" and says in a sentence or two what is different from your ' +
-  'last answer, and why.';
+  'paragraph that begins "What changed:" and says in a sentence or two how this differs from your ' +
+  'previous answer to the question, and why. If you have not answered the question before, leave ' +
+  'that paragraph out.';
 
 const BUILTIN = {
   // Round one is blind, and blind means the model is never told that anyone else is
@@ -173,9 +174,14 @@ function templateFor(conv, step, key) {
   return typeof sent === 'string' ? sent : BUILTIN[key];
 }
 
-/** Keys whose wording a step sent differently from the built-in text (C7). */
+/** Keys whose wording a step sent differently from the built-in text (C7). A step records
+ *  which wordings were edited when it is sent (step.edited), so an edit that happens to
+ *  match a retired built-in still counts. A record can add to the marks, never hide one:
+ *  wording that matches no built-in, now or before, is always marked. */
 function editedKeys(step) {
-  return Object.keys((step && step.sent) || {}).filter(k => !isBuiltin(k, step.sent[k]));
+  const sent = (step && step.sent) || {};
+  const recorded = Array.isArray(step && step.edited) ? step.edited : [];
+  return Object.keys(sent).filter(k => recorded.includes(k) || !isBuiltin(k, sent[k]));
 }
 
 /* ----------------------------------------------------------- the record ---- */
@@ -363,6 +369,7 @@ function planStep(conv, spec) {
   }
   step.sent = {};
   for (const key of keys) step.sent[key] = wording(key);
+  step.edited = [...keys].filter(key => step.sent[key] !== BUILTIN[key]).sort();
   return { step, sends };
 }
 

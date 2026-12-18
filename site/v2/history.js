@@ -267,6 +267,8 @@ function sanitizeConversation(raw, E, info = {}) {
         step.sent[k] = v;
       }
     }
+    // Which wordings were edited when it was sent. Only ever adds a mark (editedKeys).
+    if (Array.isArray(s.edited) && step.sent) step.edited = [...new Set(s.edited.filter(k => keyOk(k) && k in step.sent))].sort();
     let interrupted = false;
     const seatsHere = new Set();
     for (const t of Array.isArray(s.turns) ? s.turns : []) {

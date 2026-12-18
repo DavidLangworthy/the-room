@@ -202,6 +202,34 @@ await test('A step sent with the earlier built-in Revise wording is not marked a
   check(E.editedKeys({ sent: { critique: old } }).join() === 'critique', 'a former Revise wording excuses another key');
 });
 
+await test('Revise tells a model with no earlier answer to skip the comparison (F3)', async () => {
+  for (const k of ['revise', 'revise, first sight', 'revise, nothing new']) {
+    check(/If you have not answered the question before, leave that paragraph out\./.test(E.BUILTIN[k]), `${k}: no way out for a model that never answered`);
+    check(/previous answer to the question/.test(E.BUILTIN[k]) && !/your last answer/.test(E.BUILTIN[k]), `${k}: compares with the last turn, not the last answer`);
+  }
+});
+
+await test('An edit that matches a retired built-in is still marked, and the record survives a reopen (F4)', async () => {
+  const old = 'Rewrite your answer to the original question in light of what the others said. Keep what ' +
+    'held up, fix what did not, and say what you changed.';
+  const firstSight = 'Something you were not told: {who else was} asked that same question at the same moment, ' +
+    'each of them alone and unaware of the rest — as were you. Here is what {it or each of them} ' +
+    'said:\n\n{other answers}\n\n' + old;
+  const { conv, step } = room(defaultScript, ['opus', 'sol']);
+  await step({ kind: 'ask' });
+  const st = await step({ kind: 'revise', instructions: { 'revise, first sight': firstSight } });
+  check(st.sent['revise, first sight'] === firstSight, 'setup: the edit was not sent');
+  check(E.editedKeys(st).join() === 'revise, first sight', `not marked: ${E.editedKeys(st)}`);
+  check(E.editedKeys(conv.steps[0]).length === 0 && conv.steps[0].edited.length === 0, 'the Ask is marked');
+  const back = H.sanitizeConversation(JSON.parse(JSON.stringify(conv)), E);
+  check(back && E.editedKeys(back.steps[1]).join() === 'revise, first sight', 'the mark was lost on reopen');
+  // A file cannot hide an edit by claiming none: wording that matches no built-in is marked anyway.
+  const forged = JSON.parse(JSON.stringify(conv));
+  forged.steps[1].sent['revise, first sight'] = 'Mine. {other answers}';
+  forged.steps[1].edited = [];
+  check(E.editedKeys(H.sanitizeConversation(forged, E).steps[1]).join() === 'revise, first sight', 'a file hid an edit');
+});
+
 await test('The pencil shows the wording a step would use now, and looking changes nothing', async () => {
   const { conv, step } = room(defaultScript, ['opus', 'sol']);
   await step({ kind: 'ask' });
